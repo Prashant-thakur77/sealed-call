@@ -1,0 +1,1087 @@
+//! SEALED CALL
+//!
+//! A caller seals a crypto call (coin, side, target) inside a MagicBlock Private
+//! Ephemeral Rollup. Solana only ever sees a hash. Followers tail (back the caller)
+//! or fade (bet against) before the bell. A Hydra crank locks one entry price for
+//! everyone at the bell, checks the target every second, ends the round, and
+//! reveals the call. Anyone can check the reveal against the hash.
+
+use anchor_lang::prelude::*;
+use solana_sha256_hasher::hashv;
+use anchor_lang::system_program::{transfer, Transfer};
+use ephemeral_rollups_sdk::access_control::instructions::{
+    CreateEphemeralPermissionCpi, UpdateEphemeralPermissionCpi,
+};
+use ephemeral_rollups_sdk::access_control::structs::{
+    EphemeralMembersArgs, EphemeralPermission, PERMISSION_SEED,
+};
+use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral};
+use ephemeral_rollups_sdk::consts::{EPHEMERAL_VAULT_ID, MAGIC_PROGRAM_ID, PERMISSION_PROGRAM_ID};
+use ephemeral_rollups_sdk::cpi::DelegateConfig;
+use ephemeral_rollups_sdk::crank::hydra::{
+    ephemeral as hydra_cpi, find_ephemeral_crank_pda, require_hydra_crank, CreateArgs,
+};
+use ephemeral_rollups_sdk::ephem::MagicIntentBundleBuilder;
+use ephemeral_rollups_sdk::ephemeral_accounts::rent as ephemeral_rent;
+use hydra_api::instruction::{SchedMeta, ScheduledIx};
+use hydra_api::state::{crank_account_size, region_len_for};
+
+declare_id!("Cz5cMUr8rZnkqoikqpM4uP4YicuwbSAYho4hUzofDQpL");
+
+pub const CALL_SEED: &[u8] = b"call";
+pub const MARKET_SEED: &[u8] = b"market";
+pub const VAULT_SEED: &[u8] = b"vault";
+pub const VOLBOOK_SEED: &[u8] = b"volbook";
+
+/// MagicBlock pricing oracle (republished Pyth Lazer feeds, read on the ER only).
+pub const ORACLE_PROGRAM_ID: Pubkey = pubkey!("PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd");
+/// Feed accounts: PDA [b"price_feed", b"pyth-lazer", <lazer id>] under the oracle.
+/// Index = coin id. 0 SOL (lazer 6), 1 BTC (lazer 1), 2 ETH (lazer 2).
+pub const FEEDS: [Pubkey; 3] = [
+    pubkey!("ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu"),
+    pubkey!("71wtTRDY8Gxgw56bXFt2oc6qeAbTxzStdNiC425Z51sr"),
+    pubkey!("5vaYr1hpv8yrSpu8w3K95x22byYxUJCCNCSYJtqVWPvG"),
+];
+pub const COINS: usize = 3;
+pub const INSTRUCTIONS_ID: Pubkey = pubkey!("Sysvar1nstructions1111111111111111111111111");
+/// Maximum age of an upstream price, in seconds.
+pub const MAX_PRICE_AGE: i64 = 10;
+/// A call that is not sealed, or cannot get a price, this long after the bell is void.
+pub const VOID_AFTER_BELL: i64 = 60;
+pub const MAX_POSITIONS: usize = 48;
+/// The caller earns this share (percent) of the Fade pool, only when the call hits.
+pub const CALLER_CUT_PCT: u64 = 10;
+pub const MIN_STAKE: u64 = 1_000_000; // 0.001 SOL
+pub const MIN_TARGET_BPS: u32 = 5;
+pub const MAX_TARGET_BPS: u32 = 5_000;
+/// Default 1-minute volatility (bps) used until the VolBook has enough samples.
+pub const DEFAULT_SIGMA_BPS: u64 = 8;
+pub const VOL_MIN_SAMPLES: u32 = 5;
+/// Accounts listed in every tick; the same list for every coin so the crank template
+/// never reveals which coin was called.
+pub const TICK_METAS: usize = 10;
+
+pub mod status {
+    pub const OPEN: u8 = 0;
+    pub const LOCKED: u8 = 1;
+    pub const ENDED: u8 = 2;
+    pub const SETTLED: u8 = 3;
+}
+pub mod outcome {
+    pub const NONE: u8 = 0;
+    pub const HIT: u8 = 1;
+    pub const EXPIRED: u8 = 2;
+    pub const VOID: u8 = 3;
+}
+pub const TAIL: u8 = 0;
+pub const FADE: u8 = 1;
+pub const LONG: u8 = 0;
+pub const SHORT: u8 = 1;
+
+#[ephemeral]
+#[program]
+pub mod sealed_call {
+    use super::*;
+
+    // ---------------------------------------------------------------- base layer
+
+    /// Create (or top up) the caller's or follower's balance vault on Solana.
+    pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
+        let vault = &mut ctx.accounts.vault;
+        vault.owner = ctx.accounts.owner.key();
+        vault.bump = ctx.bumps.vault;
+        if amount > 0 {
+            transfer(
+                CpiContext::new(
+                    ctx.accounts.system_program.key(),
+                    Transfer {
+                        from: ctx.accounts.owner.to_account_info(),
+                        to: vault.to_account_info(),
+                    },
+                ),
+                amount,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Move the vault into the private rollup so stakes move instantly with no fees.
+    pub fn delegate_vault(ctx: Context<DelegateVault>) -> Result<()> {
+        let owner = ctx.accounts.owner.key();
+        ctx.accounts.delegate_vault(
+            &ctx.accounts.owner,
+            &[VAULT_SEED, owner.as_ref()],
+            DelegateConfig {
+                validator: ctx.remaining_accounts.first().map(|a| a.key()),
+                ..Default::default()
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Withdraw everything above rent from an undelegated vault back to the owner.
+    pub fn withdraw(ctx: Context<Withdraw>) -> Result<()> {
+        let vault = ctx.accounts.vault.to_account_info();
+        let keep = Rent::get()?.minimum_balance(vault.data_len());
+        let amount = vault.lamports().saturating_sub(keep);
+        move_lamports(&vault, &ctx.accounts.owner.to_account_info(), amount)?;
+        emit!(CashedOut { owner: ctx.accounts.owner.key(), amount });
+        Ok(())
+    }
+
+    /// Open a call on Solana. Only a hash of the call is stored here.
+    pub fn create_call(ctx: Context<CreateCall>, args: CreateCallArgs) -> Result<()> {
+        require!(args.bond >= MIN_STAKE, SealedCallError::StakeTooSmall);
+        require!(args.bell_secs >= 15 && args.bell_secs <= 86_400, SealedCallError::BadTiming);
+        require!(args.horizon_secs >= 30 && args.horizon_secs <= 86_400, SealedCallError::BadTiming);
+        let now = Clock::get()?.unix_timestamp;
+
+        // The call PDA pays for its own private permission on the rollup.
+        let perm_rent = ephemeral_rent(EphemeralPermission::size_of(0) as u32);
+        // The market PDA sponsors the Hydra crank, and holds the pools.
+        let crank_rent = tick_crank_rent();
+        let caller_info = ctx.accounts.caller.to_account_info();
+        transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.key(),
+                Transfer { from: caller_info.clone(), to: ctx.accounts.call.to_account_info() },
+            ),
+            perm_rent,
+        )?;
+        transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.key(),
+                Transfer { from: caller_info, to: ctx.accounts.market.to_account_info() },
+            ),
+            crank_rent + args.bond,
+        )?;
+
+        let call = &mut ctx.accounts.call;
+        call.caller = ctx.accounts.caller.key();
+        call.id = args.id;
+        call.commitment = args.commitment;
+        call.sealed = false;
+        call.bump = ctx.bumps.call;
+
+        let market = &mut ctx.accounts.market;
+        market.call = call.key();
+        market.caller = call.caller;
+        market.id = args.id;
+        market.commitment = args.commitment;
+        market.mode = args.mode;
+        market.created_ts = now;
+        market.bell_ts = now + args.bell_secs as i64;
+        market.horizon_secs = args.horizon_secs;
+        market.bond = args.bond;
+        market.status = status::OPEN;
+        market.outcome = outcome::NONE;
+        market.tail_pool = args.bond;
+        market.fade_pool = 0;
+        market.positions = vec![Position { owner: call.caller, side: TAIL, amount: args.bond, claimed: false }];
+        market.bump = ctx.bumps.market;
+        emit!(CallOpened { market: market.key(), caller: market.caller, id: args.id, bell_ts: market.bell_ts, horizon_secs: args.horizon_secs });
+        Ok(())
+    }
+
+    pub fn delegate_call(ctx: Context<DelegateCall>, id: u64) -> Result<()> {
+        let caller = ctx.accounts.caller.key();
+        ctx.accounts.delegate_call(
+            &ctx.accounts.caller,
+            &[CALL_SEED, caller.as_ref(), &id.to_le_bytes()],
+            DelegateConfig { validator: ctx.remaining_accounts.first().map(|a| a.key()), ..Default::default() },
+        )?;
+        Ok(())
+    }
+
+    pub fn delegate_market(ctx: Context<DelegateMarket>) -> Result<()> {
+        let call = ctx.accounts.call.key();
+        ctx.accounts.delegate_market(
+            &ctx.accounts.caller,
+            &[MARKET_SEED, call.as_ref()],
+            DelegateConfig { validator: ctx.remaining_accounts.first().map(|a| a.key()), ..Default::default() },
+        )?;
+        Ok(())
+    }
+
+    /// One-time setup of the shared volatility book.
+    pub fn init_volbook(ctx: Context<InitVolbook>, m_x10: u16) -> Result<()> {
+        let crank_rent = vol_crank_rent();
+        transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.key(),
+                Transfer { from: ctx.accounts.admin.to_account_info(), to: ctx.accounts.volbook.to_account_info() },
+            ),
+            crank_rent,
+        )?;
+        let vb = &mut ctx.accounts.volbook;
+        vb.admin = ctx.accounts.admin.key();
+        vb.m_x10 = m_x10;
+        vb.bump = ctx.bumps.volbook;
+        Ok(())
+    }
+
+    pub fn delegate_volbook(ctx: Context<DelegateVolbook>) -> Result<()> {
+        ctx.accounts.delegate_volbook(
+            &ctx.accounts.admin,
+            &[VOLBOOK_SEED],
+            DelegateConfig { validator: ctx.remaining_accounts.first().map(|a| a.key()), ..Default::default() },
+        )?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------- private rollup (ER)
+
+    /// Seal the call. Runs on the TEE rollup: makes the call account private with no
+    /// readers at all, checks the fields against the hash stored on Solana and the
+    /// volatility-scaled minimum target, then writes them. There is no edit path.
+    pub fn seal(ctx: Context<Seal>, coin: u8, side: u8, target_bps: u32, salt: [u8; 32]) -> Result<()> {
+        let call = &mut ctx.accounts.call;
+        require!(!call.sealed, SealedCallError::AlreadySealed);
+        require!((coin as usize) < COINS, SealedCallError::BadCoin);
+        require!(side == LONG || side == SHORT, SealedCallError::BadSide);
+        require!(target_bps >= MIN_TARGET_BPS && target_bps <= MAX_TARGET_BPS, SealedCallError::TargetTooSmall);
+        let digest = commitment_of(coin, side, target_bps, &salt);
+        require!(digest == call.commitment, SealedCallError::CommitmentMismatch);
+
+        let market = &mut ctx.accounts.market;
+        require!(market.status == status::OPEN, SealedCallError::NotOpen);
+        require!(Clock::get()?.unix_timestamp < market.bell_ts, SealedCallError::PastBell);
+        let min = min_target_bps(&ctx.accounts.volbook, coin, market.horizon_secs);
+        require!(target_bps >= min, SealedCallError::TargetTooSmall);
+
+        let call_key = call.key();
+        let caller = call.caller;
+        let id_bytes = call.id.to_le_bytes();
+        let seeds: &[&[u8]] = &[CALL_SEED, caller.as_ref(), &id_bytes, &[call.bump]];
+        CreateEphemeralPermissionCpi {
+            payer: call.to_account_info(),
+            permissioned_account: call.to_account_info(),
+            permission: ctx.accounts.permission.to_account_info(),
+            vault: ctx.accounts.ephemeral_vault.to_account_info(),
+            magic_program: ctx.accounts.magic_program.to_account_info(),
+            permission_program: ctx.accounts.permission_program.to_account_info(),
+            args: EphemeralMembersArgs { is_private: true, members: vec![] },
+        }
+        .invoke_signed(&[seeds])?;
+
+        call.coin = coin;
+        call.side = side;
+        call.target_bps = target_bps;
+        call.salt = salt;
+        call.sealed = true;
+        market.sealed = true;
+        market.sealed_ts = Clock::get()?.unix_timestamp;
+        market.sealed_slot = Clock::get()?.slot;
+        market.min_target_bps = min;
+        emit!(CallSealed { market: market.key(), call: call_key, slot: market.sealed_slot });
+        Ok(())
+    }
+
+    /// Start the market's crank: one `tick` about every `interval_slots`.
+    pub fn start_crank(ctx: Context<StartCrank>, seed: [u8; 32], interval_slots: u64) -> Result<()> {
+        let market = &ctx.accounts.market;
+        require_keys_eq!(ctx.accounts.caller.key(), market.caller, SealedCallError::NotCaller);
+        require!(market.crank == Pubkey::default(), SealedCallError::CrankExists);
+        require!(interval_slots >= 20 && interval_slots <= 1_000, SealedCallError::BadTiming);
+        let (expected, _) = find_ephemeral_crank_pda(&market.key().to_bytes(), &seed);
+        require_keys_eq!(ctx.accounts.crank.key(), Pubkey::new_from_array(expected.to_bytes()), SealedCallError::BadCrank);
+
+        // Enough runs to cover the countdown, the horizon and a margin (slots are ~10 ms).
+        let now = Clock::get()?.unix_timestamp;
+        let secs = (market.bell_ts - now).max(0) as u64 + market.horizon_secs as u64 + 90;
+        let iterations = (secs * 100 / interval_slots).max(10) + 10;
+
+        let (metas, data) = tick_template(&market.key(), &market.call);
+        let market_key = market.key();
+        let bump = market.bump;
+        let call_key = market.call;
+        hydra_cpi::create(
+            &ctx.accounts.market.to_account_info(),
+            &ctx.accounts.crank.to_account_info(),
+            &ctx.accounts.ephemeral_vault.to_account_info(),
+            &ctx.accounts.magic_program.to_account_info(),
+            &CreateArgs {
+                seed,
+                authority: ctx.accounts.caller.key().to_bytes(),
+                start_slot: Clock::get()?.slot + interval_slots,
+                interval_slots,
+                remaining: iterations,
+                priority_tip: 0,
+                cu_limit: 0,
+                scheduled: &[ScheduledIx { program_id: crate::ID.to_bytes(), metas: &metas, data: &data }],
+            },
+            &[&[MARKET_SEED, call_key.as_ref(), &[bump]]],
+        )?;
+        let market = &mut ctx.accounts.market;
+        market.crank = ctx.accounts.crank.key();
+        emit!(CrankStarted { market: market_key, crank: market.crank, interval_slots, iterations });
+        Ok(())
+    }
+
+    /// Tail (back the caller) or fade (bet against) before the bell, without seeing the call.
+    pub fn back(ctx: Context<Back>, side: u8, amount: u64) -> Result<()> {
+        require!(side == TAIL || side == FADE, SealedCallError::BadSide);
+        require!(amount >= MIN_STAKE, SealedCallError::StakeTooSmall);
+        let market = &mut ctx.accounts.market;
+        require!(market.status == status::OPEN, SealedCallError::NotOpen);
+        require!(market.sealed, SealedCallError::NotSealed);
+        require!(Clock::get()?.unix_timestamp < market.bell_ts, SealedCallError::PastBell);
+        let owner = ctx.accounts.owner.key();
+        require_keys_neq!(owner, market.caller, SealedCallError::CallerCannotBack);
+
+        let vault = ctx.accounts.vault.to_account_info();
+        let keep = Rent::get()?.minimum_balance(vault.data_len());
+        require!(vault.lamports().saturating_sub(keep) >= amount, SealedCallError::InsufficientFunds);
+        move_lamports(&vault, &market.to_account_info(), amount)?;
+
+        if let Some(p) = market.positions.iter_mut().find(|p| p.owner == owner && p.side == side) {
+            p.amount = p.amount.checked_add(amount).ok_or(SealedCallError::Overflow)?;
+        } else {
+            require!(market.positions.len() < MAX_POSITIONS, SealedCallError::MarketFull);
+            market.positions.push(Position { owner, side, amount, claimed: false });
+        }
+        if side == TAIL {
+            market.tail_pool = market.tail_pool.checked_add(amount).ok_or(SealedCallError::Overflow)?;
+        } else {
+            market.fade_pool = market.fade_pool.checked_add(amount).ok_or(SealedCallError::Overflow)?;
+        }
+        emit!(Backed { market: market.key(), owner, side, amount, slot: Clock::get()?.slot });
+        Ok(())
+    }
+
+    /// Crank only. Locks one entry price at the bell, checks the target, ends the round
+    /// and reveals the call. Idempotent: does nothing once the market is settled.
+    pub fn tick(ctx: Context<Tick>) -> Result<()> {
+        require_hydra_crank(&ctx.accounts.instructions_sysvar.to_account_info(), &ctx.accounts.market.crank, 0)?;
+        let clock = Clock::get()?;
+        let now = clock.unix_timestamp;
+        let market = &mut ctx.accounts.market;
+        let call = &mut ctx.accounts.call;
+        market.ticks = market.ticks.saturating_add(1);
+        if market.last_tick_ts > 0 {
+            let gap = (now - market.last_tick_ts).max(0) as u32;
+            if gap > market.max_tick_gap_s { market.max_tick_gap_s = gap; }
+        }
+        market.last_tick_ts = now;
+        let feeds = [&ctx.accounts.feed_sol, &ctx.accounts.feed_btc, &ctx.accounts.feed_eth];
+
+        if market.status == status::OPEN && now >= market.bell_ts {
+            if !call.sealed {
+                market.status = status::ENDED;
+                market.outcome = outcome::VOID;
+            } else if let Some(p) = read_price(feeds[call.coin as usize], call.coin, now) {
+                call.entry_price = p;
+                market.status = status::LOCKED;
+                market.lock_ts = now;
+                market.lock_slot = clock.slot;
+                market.end_ts = market.bell_ts + market.horizon_secs as i64;
+                emit!(EntryLocked { market: market.key(), slot: clock.slot, positions: market.positions.len() as u8 });
+            } else if now > market.bell_ts + VOID_AFTER_BELL {
+                market.status = status::ENDED;
+                market.outcome = outcome::VOID;
+            }
+            return Ok(());
+        }
+
+        if market.status == status::LOCKED {
+            if let Some(p) = read_price(feeds[call.coin as usize], call.coin, now) {
+                call.last_price = p;
+                if target_touched(call.entry_price, p, call.side, call.target_bps) {
+                    market.status = status::ENDED;
+                    market.outcome = outcome::HIT;
+                    market.end_ts = now;
+                    call.exit_price = p;
+                } else if now >= market.end_ts {
+                    market.status = status::ENDED;
+                    market.outcome = outcome::EXPIRED;
+                    call.exit_price = p;
+                }
+            } else if now >= market.end_ts + VOID_AFTER_BELL {
+                market.status = status::ENDED;
+                market.outcome = outcome::VOID;
+            }
+            return Ok(());
+        }
+
+        if market.status == status::ENDED {
+            // Reveal: open the call account to everyone and copy it to the public market.
+            if call.sealed {
+                let caller = call.caller;
+                let id_bytes = call.id.to_le_bytes();
+                let seeds: &[&[u8]] = &[CALL_SEED, caller.as_ref(), &id_bytes, &[call.bump]];
+                UpdateEphemeralPermissionCpi {
+                    payer: call.to_account_info(),
+                    permissioned_account: call.to_account_info(),
+                    permission: ctx.accounts.permission.to_account_info(),
+                    vault: ctx.accounts.ephemeral_vault.to_account_info(),
+                    magic_program: ctx.accounts.magic_program.to_account_info(),
+                    permission_program: ctx.accounts.permission_program.to_account_info(),
+                    authority: call.to_account_info(),
+                    authority_is_signer: false,
+                    args: EphemeralMembersArgs { is_private: false, members: vec![] },
+                }
+                .invoke_signed(&[seeds])?;
+                market.revealed_coin = call.coin;
+                market.revealed_side = call.side;
+                market.revealed_target_bps = call.target_bps;
+                market.revealed_salt = call.salt;
+                market.entry_price = call.entry_price;
+                market.exit_price = call.exit_price;
+                market.receipts_ok = commitment_of(call.coin, call.side, call.target_bps, &call.salt) == market.commitment;
+            }
+            // A side with no counterparty, or a void call, refunds everyone.
+            if market.outcome != outcome::VOID && (market.tail_pool == 0 || market.fade_pool == 0) {
+                market.refund = true;
+            }
+            if market.outcome == outcome::VOID { market.refund = true; }
+            if market.outcome == outcome::HIT && !market.refund {
+                market.caller_cut = market.fade_pool * CALLER_CUT_PCT / 100;
+            }
+            market.status = status::SETTLED;
+            market.settled_ts = now;
+            emit!(CallSettled {
+                market: market.key(),
+                outcome: market.outcome,
+                coin: market.revealed_coin,
+                side: market.revealed_side,
+                target_bps: market.revealed_target_bps,
+                entry_price: market.entry_price,
+                exit_price: market.exit_price,
+                receipts_ok: market.receipts_ok,
+            });
+        }
+        Ok(())
+    }
+
+    /// Pay a settled position (and the caller's cut) into the owner's vault on the rollup.
+    pub fn claim(ctx: Context<Claim>) -> Result<()> {
+        let owner = ctx.accounts.owner.key();
+        let market = &mut ctx.accounts.market;
+        require!(market.status == status::SETTLED, SealedCallError::NotSettled);
+        let winner = if market.outcome == outcome::HIT { TAIL } else { FADE };
+        let (tail_pool, fade_pool, cut, refund, caller) =
+            (market.tail_pool, market.fade_pool, market.caller_cut, market.refund, market.caller);
+        let mut total: u64 = 0;
+        for p in market.positions.iter_mut().filter(|p| p.owner == owner && !p.claimed) {
+            p.claimed = true;
+            total = total.checked_add(payout(p.side, p.amount, winner, tail_pool, fade_pool, cut, refund)?).ok_or(SealedCallError::Overflow)?;
+        }
+        if owner == caller && !market.cut_paid && cut > 0 && !refund {
+            market.cut_paid = true;
+            total = total.checked_add(cut).ok_or(SealedCallError::Overflow)?;
+        }
+        require!(total > 0 || market.positions.iter().any(|p| p.owner == owner), SealedCallError::NothingToClaim);
+        if total > 0 {
+            move_lamports(&market.to_account_info(), &ctx.accounts.vault.to_account_info(), total)?;
+        }
+        emit!(Claimed { market: market.key(), owner, amount: total });
+        Ok(())
+    }
+
+    /// Commit a settled call and market to Solana so the Call Card is permanent there.
+    pub fn commit_record(ctx: Context<CommitRecord>) -> Result<()> {
+        require!(ctx.accounts.market.status == status::SETTLED, SealedCallError::NotSettled);
+        MagicIntentBundleBuilder::new(
+            ctx.accounts.payer.to_account_info(),
+            ctx.accounts.magic_context.to_account_info(),
+            ctx.accounts.magic_program.to_account_info(),
+        )
+        .commit(&[ctx.accounts.market.to_account_info(), ctx.accounts.call.to_account_info()])
+        .build_and_invoke()?;
+        Ok(())
+    }
+
+    /// Cash out: commit the vault and return it to Solana, then call `withdraw` there.
+    pub fn cash_out(ctx: Context<CashOut>) -> Result<()> {
+        MagicIntentBundleBuilder::new(
+            ctx.accounts.owner.to_account_info(),
+            ctx.accounts.magic_context.to_account_info(),
+            ctx.accounts.magic_program.to_account_info(),
+        )
+        .commit_and_undelegate(&[ctx.accounts.vault.to_account_info()])
+        .build_and_invoke()?;
+        Ok(())
+    }
+
+    /// Start the volatility crank (about once a minute).
+    pub fn start_vol_crank(ctx: Context<StartVolCrank>, seed: [u8; 32], interval_slots: u64) -> Result<()> {
+        let vb = &ctx.accounts.volbook;
+        require_keys_eq!(ctx.accounts.admin.key(), vb.admin, SealedCallError::NotAdmin);
+        let (expected, _) = find_ephemeral_crank_pda(&vb.key().to_bytes(), &seed);
+        require_keys_eq!(ctx.accounts.crank.key(), Pubkey::new_from_array(expected.to_bytes()), SealedCallError::BadCrank);
+        let (metas, data) = vol_template(&vb.key());
+        let bump = vb.bump;
+        hydra_cpi::create(
+            &ctx.accounts.volbook.to_account_info(),
+            &ctx.accounts.crank.to_account_info(),
+            &ctx.accounts.ephemeral_vault.to_account_info(),
+            &ctx.accounts.magic_program.to_account_info(),
+            &CreateArgs {
+                seed,
+                authority: ctx.accounts.admin.key().to_bytes(),
+                start_slot: Clock::get()?.slot + interval_slots,
+                interval_slots,
+                remaining: 0, // runs until cancelled
+                priority_tip: 0,
+                cu_limit: 0,
+                scheduled: &[ScheduledIx { program_id: crate::ID.to_bytes(), metas: &metas, data: &data }],
+            },
+            &[&[VOLBOOK_SEED, &[bump]]],
+        )?;
+        ctx.accounts.volbook.crank = ctx.accounts.crank.key();
+        Ok(())
+    }
+
+    /// Crank only. Samples the three feeds and updates each coin's 1-minute variance (EWMA).
+    pub fn vol_tick(ctx: Context<VolTick>) -> Result<()> {
+        require_hydra_crank(&ctx.accounts.instructions_sysvar.to_account_info(), &ctx.accounts.volbook.crank, 0)?;
+        let now = Clock::get()?.unix_timestamp;
+        let vb = &mut ctx.accounts.volbook;
+        let feeds = [&ctx.accounts.feed_sol, &ctx.accounts.feed_btc, &ctx.accounts.feed_eth];
+        let dt = now - vb.last_ts;
+        for c in 0..COINS {
+            if let Some(p) = read_price(feeds[c], c as u8, now) {
+                let last = vb.last_price[c];
+                if last > 0 && vb.last_ts > 0 && (30..=120).contains(&dt) {
+                    // Return in bps, scaled to one minute: r^2 * 60 / dt.
+                    let r = ((p as i128 - last as i128) * 10_000 / last as i128).unsigned_abs();
+                    let r2 = (r * r * 60 / dt as u128) as u64;
+                    vb.var_bps2[c] = if vb.samples < 1 { r2 } else { (vb.var_bps2[c] * 9 + r2) / 10 };
+                }
+                vb.last_price[c] = p;
+            }
+        }
+        if vb.last_ts > 0 && (30..=120).contains(&dt) { vb.samples = vb.samples.saturating_add(1); }
+        vb.last_ts = now;
+        Ok(())
+    }
+}
+
+// ------------------------------------------------------------------- helpers
+
+pub fn commitment_of(coin: u8, side: u8, target_bps: u32, salt: &[u8; 32]) -> [u8; 32] {
+    hashv(&[b"sealed-call:v1".as_slice(), &[coin], &[side], &target_bps.to_le_bytes(), salt.as_slice()]).to_bytes()
+}
+
+fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()> {
+    if amount == 0 { return Ok(()); }
+    **from.try_borrow_mut_lamports()? = from.lamports().checked_sub(amount).ok_or(SealedCallError::InsufficientFunds)?;
+    **to.try_borrow_mut_lamports()? = to.lamports().checked_add(amount).ok_or(SealedCallError::Overflow)?;
+    Ok(())
+}
+
+fn payout(side: u8, amount: u64, winner: u8, tail_pool: u64, fade_pool: u64, cut: u64, refund: bool) -> Result<u64> {
+    if refund { return Ok(amount); }
+    if side != winner { return Ok(0); }
+    let (win_pool, lose_pool) = if winner == TAIL { (tail_pool, fade_pool.saturating_sub(cut)) } else { (fade_pool, tail_pool) };
+    let share = (amount as u128) * (lose_pool as u128) / (win_pool as u128);
+    Ok(amount.checked_add(share as u64).ok_or(SealedCallError::Overflow)?)
+}
+
+pub fn target_touched(entry: i64, price: i64, side: u8, target_bps: u32) -> bool {
+    if entry <= 0 || price <= 0 { return false; }
+    let move_bps = (price as i128 - entry as i128) * 10_000 / entry as i128;
+    if side == LONG { move_bps >= target_bps as i128 } else { -move_bps >= target_bps as i128 }
+}
+
+fn isqrt(n: u64) -> u64 {
+    if n < 2 { return n; }
+    let mut x = (n as f64).sqrt() as u64;
+    while x * x > n { x -= 1; }
+    while (x + 1) * (x + 1) <= n { x += 1; }
+    x
+}
+
+/// Minimum target = m x sigma(1 min) x sqrt(horizon in minutes), in bps.
+pub fn min_target_bps(vb: &Account<VolBook>, coin: u8, horizon_secs: u32) -> u32 {
+    let sigma = if vb.samples >= VOL_MIN_SAMPLES { isqrt(vb.var_bps2[coin as usize]).max(1) } else { DEFAULT_SIGMA_BPS };
+    let sqrt_h_x10 = isqrt(horizon_secs as u64 * 100 / 60).max(1);
+    let min = vb.m_x10 as u64 * sigma * sqrt_h_x10 / 100;
+    (min as u32).max(MIN_TARGET_BPS)
+}
+
+#[derive(AnchorDeserialize)]
+enum VerificationLevel { Partial { _num_signatures: u8 }, Full }
+#[derive(AnchorDeserialize)]
+struct PriceFeedMessage {
+    feed_id: [u8; 32],
+    price: i64,
+    _conf: u64,
+    _exponent: i32,
+    publish_time: i64,
+    _prev_publish_time: i64,
+    _ema_price: i64,
+    _ema_conf: u64,
+}
+#[derive(AnchorDeserialize)]
+struct PriceUpdate { _write_authority: Pubkey, _verification_level: VerificationLevel, price_message: PriceFeedMessage, posted_slot: u64 }
+
+/// Read a feed on the rollup. Checks the account key, owner, feed id, posted slot,
+/// value and freshness. Returns the price with exponent -8 (from the feed list;
+/// the stored exponent is wrong on every feed).
+fn read_price(feed: &AccountInfo, coin: u8, now: i64) -> Option<i64> {
+    if feed.key() != FEEDS[coin as usize] || *feed.owner != ORACLE_PROGRAM_ID { return None; }
+    let data = feed.try_borrow_data().ok()?;
+    if data.len() < 8 { return None; }
+    let u = PriceUpdate::deserialize(&mut &data[8..]).ok()?;
+    if u.price_message.feed_id != feed.key().to_bytes() || u.posted_slot == 0 { return None; }
+    if u.price_message.price <= 0 || now - u.price_message.publish_time > MAX_PRICE_AGE { return None; }
+    Some(u.price_message.price)
+}
+
+fn tick_template(market: &Pubkey, call: &Pubkey) -> ([SchedMeta; TICK_METAS], Vec<u8>) {
+    let (permission, _) = Pubkey::find_program_address(&[PERMISSION_SEED, call.as_ref()], &PERMISSION_PROGRAM_ID);
+    (
+        [
+            SchedMeta::writable(market.to_bytes()),
+            SchedMeta::writable(call.to_bytes()),
+            SchedMeta::readonly(FEEDS[0].to_bytes()),
+            SchedMeta::readonly(FEEDS[1].to_bytes()),
+            SchedMeta::readonly(FEEDS[2].to_bytes()),
+            SchedMeta::writable(permission.to_bytes()),
+            SchedMeta::readonly(PERMISSION_PROGRAM_ID.to_bytes()),
+            SchedMeta::writable(EPHEMERAL_VAULT_ID.to_bytes()),
+            SchedMeta::readonly(MAGIC_PROGRAM_ID.to_bytes()),
+            SchedMeta::readonly(INSTRUCTIONS_ID.to_bytes()),
+        ],
+        anchor_lang::InstructionData::data(&crate::instruction::Tick {}),
+    )
+}
+
+fn vol_template(volbook: &Pubkey) -> ([SchedMeta; 5], Vec<u8>) {
+    (
+        [
+            SchedMeta::writable(volbook.to_bytes()),
+            SchedMeta::readonly(FEEDS[0].to_bytes()),
+            SchedMeta::readonly(FEEDS[1].to_bytes()),
+            SchedMeta::readonly(FEEDS[2].to_bytes()),
+            SchedMeta::readonly(INSTRUCTIONS_ID.to_bytes()),
+        ],
+        anchor_lang::InstructionData::data(&crate::instruction::VolTick {}),
+    )
+}
+
+fn tick_crank_rent() -> u64 {
+    ephemeral_rent(crank_account_size(region_len_for(TICK_METAS, 8)) as u32)
+}
+fn vol_crank_rent() -> u64 {
+    ephemeral_rent(crank_account_size(region_len_for(5, 8)) as u32)
+}
+
+// ------------------------------------------------------------------- accounts
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone)]
+pub struct CreateCallArgs {
+    pub id: u64,
+    pub commitment: [u8; 32],
+    pub bond: u64,
+    pub bell_secs: u32,
+    pub horizon_secs: u32,
+    /// 0 = standard, 1 = FLASH.
+    pub mode: u8,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, InitSpace)]
+pub struct Position {
+    pub owner: Pubkey,
+    pub side: u8,
+    pub amount: u64,
+    pub claimed: bool,
+}
+
+/// Private: unreadable by anyone until the crank reveals it.
+#[account]
+#[derive(InitSpace)]
+pub struct Call {
+    pub caller: Pubkey,
+    pub id: u64,
+    pub commitment: [u8; 32],
+    pub sealed: bool,
+    pub coin: u8,
+    pub side: u8,
+    pub target_bps: u32,
+    pub salt: [u8; 32],
+    pub entry_price: i64,
+    pub last_price: i64,
+    pub exit_price: i64,
+    pub bump: u8,
+}
+
+/// Public: the countdown, pools, positions, and the reveal once settled.
+#[account]
+#[derive(InitSpace)]
+pub struct Market {
+    pub call: Pubkey,
+    pub caller: Pubkey,
+    pub id: u64,
+    pub commitment: [u8; 32],
+    pub mode: u8,
+    pub created_ts: i64,
+    pub bell_ts: i64,
+    pub horizon_secs: u32,
+    pub bond: u64,
+    pub sealed: bool,
+    pub sealed_ts: i64,
+    pub sealed_slot: u64,
+    pub min_target_bps: u32,
+    pub status: u8,
+    pub outcome: u8,
+    pub tail_pool: u64,
+    pub fade_pool: u64,
+    pub crank: Pubkey,
+    pub ticks: u32,
+    pub last_tick_ts: i64,
+    pub max_tick_gap_s: u32,
+    pub lock_ts: i64,
+    pub lock_slot: u64,
+    pub end_ts: i64,
+    pub settled_ts: i64,
+    pub refund: bool,
+    pub caller_cut: u64,
+    pub cut_paid: bool,
+    pub revealed_coin: u8,
+    pub revealed_side: u8,
+    pub revealed_target_bps: u32,
+    pub revealed_salt: [u8; 32],
+    pub entry_price: i64,
+    pub exit_price: i64,
+    pub receipts_ok: bool,
+    #[max_len(48)]
+    pub positions: Vec<Position>,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Vault {
+    pub owner: Pubkey,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct VolBook {
+    pub admin: Pubkey,
+    pub crank: Pubkey,
+    pub m_x10: u16,
+    pub samples: u32,
+    pub last_ts: i64,
+    pub last_price: [i64; 3],
+    pub var_bps2: [u64; 3],
+    pub bump: u8,
+}
+
+#[derive(Accounts)]
+pub struct Deposit<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    #[account(init_if_needed, payer = owner, space = 8 + Vault::INIT_SPACE, seeds = [VAULT_SEED, owner.key().as_ref()], bump)]
+    pub vault: Account<'info, Vault>,
+    pub system_program: Program<'info, System>,
+}
+
+#[delegate]
+#[derive(Accounts)]
+pub struct DelegateVault<'info> {
+    pub owner: Signer<'info>,
+    /// CHECK: the owner's vault PDA
+    #[account(mut, del, seeds = [VAULT_SEED, owner.key().as_ref()], bump)]
+    pub vault: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct Withdraw<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    #[account(mut, seeds = [VAULT_SEED, owner.key().as_ref()], bump = vault.bump, has_one = owner)]
+    pub vault: Account<'info, Vault>,
+}
+
+#[derive(Accounts)]
+#[instruction(args: CreateCallArgs)]
+pub struct CreateCall<'info> {
+    #[account(mut)]
+    pub caller: Signer<'info>,
+    #[account(init, payer = caller, space = 8 + Call::INIT_SPACE, seeds = [CALL_SEED, caller.key().as_ref(), &args.id.to_le_bytes()], bump)]
+    pub call: Account<'info, Call>,
+    #[account(init, payer = caller, space = 8 + Market::INIT_SPACE, seeds = [MARKET_SEED, call.key().as_ref()], bump)]
+    pub market: Account<'info, Market>,
+    pub system_program: Program<'info, System>,
+}
+
+#[delegate]
+#[derive(Accounts)]
+#[instruction(id: u64)]
+pub struct DelegateCall<'info> {
+    pub caller: Signer<'info>,
+    /// CHECK: the call PDA
+    #[account(mut, del, seeds = [CALL_SEED, caller.key().as_ref(), &id.to_le_bytes()], bump)]
+    pub call: UncheckedAccount<'info>,
+}
+
+#[delegate]
+#[derive(Accounts)]
+pub struct DelegateMarket<'info> {
+    pub caller: Signer<'info>,
+    /// CHECK: the call PDA (only its address is used)
+    pub call: UncheckedAccount<'info>,
+    /// CHECK: the market PDA
+    #[account(mut, del, seeds = [MARKET_SEED, call.key().as_ref()], bump)]
+    pub market: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct InitVolbook<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(init, payer = admin, space = 8 + VolBook::INIT_SPACE, seeds = [VOLBOOK_SEED], bump)]
+    pub volbook: Account<'info, VolBook>,
+    pub system_program: Program<'info, System>,
+}
+
+#[delegate]
+#[derive(Accounts)]
+pub struct DelegateVolbook<'info> {
+    pub admin: Signer<'info>,
+    /// CHECK: the volbook PDA
+    #[account(mut, del, seeds = [VOLBOOK_SEED], bump)]
+    pub volbook: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct Seal<'info> {
+    #[account(mut)]
+    pub caller: Signer<'info>,
+    #[account(mut, seeds = [CALL_SEED, caller.key().as_ref(), &call.id.to_le_bytes()], bump = call.bump, has_one = caller)]
+    pub call: Account<'info, Call>,
+    #[account(mut, seeds = [MARKET_SEED, call.key().as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+    #[account(seeds = [VOLBOOK_SEED], bump = volbook.bump)]
+    pub volbook: Account<'info, VolBook>,
+    /// CHECK: ephemeral permission PDA for the call, checked by seeds
+    #[account(mut, seeds = [PERMISSION_SEED, call.key().as_ref()], bump, seeds::program = PERMISSION_PROGRAM_ID)]
+    pub permission: UncheckedAccount<'info>,
+    /// CHECK: permission program
+    #[account(address = PERMISSION_PROGRAM_ID)]
+    pub permission_program: UncheckedAccount<'info>,
+    /// CHECK: ephemeral rent vault
+    #[account(mut, address = EPHEMERAL_VAULT_ID)]
+    pub ephemeral_vault: UncheckedAccount<'info>,
+    /// CHECK: magic program
+    #[account(address = MAGIC_PROGRAM_ID)]
+    pub magic_program: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct StartCrank<'info> {
+    pub caller: Signer<'info>,
+    #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+    /// CHECK: Hydra crank PDA, checked in the handler
+    #[account(mut)]
+    pub crank: UncheckedAccount<'info>,
+    /// CHECK: ephemeral rent vault
+    #[account(mut, address = EPHEMERAL_VAULT_ID)]
+    pub ephemeral_vault: UncheckedAccount<'info>,
+    /// CHECK: magic program
+    #[account(address = MAGIC_PROGRAM_ID)]
+    pub magic_program: UncheckedAccount<'info>,
+    /// CHECK: Hydra ephemeral program
+    #[account(address = hydra_api::ephemeral::ID)]
+    pub hydra_program: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct Back<'info> {
+    pub owner: Signer<'info>,
+    #[account(mut, seeds = [VAULT_SEED, owner.key().as_ref()], bump = vault.bump, has_one = owner)]
+    pub vault: Account<'info, Vault>,
+    #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+}
+
+#[derive(Accounts)]
+pub struct Tick<'info> {
+    #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+    #[account(mut, address = market.call)]
+    pub call: Account<'info, Call>,
+    /// CHECK: checked in read_price
+    pub feed_sol: UncheckedAccount<'info>,
+    /// CHECK: checked in read_price
+    pub feed_btc: UncheckedAccount<'info>,
+    /// CHECK: checked in read_price
+    pub feed_eth: UncheckedAccount<'info>,
+    /// CHECK: ephemeral permission PDA for the call
+    #[account(mut, seeds = [PERMISSION_SEED, call.key().as_ref()], bump, seeds::program = PERMISSION_PROGRAM_ID)]
+    pub permission: UncheckedAccount<'info>,
+    /// CHECK: permission program
+    #[account(address = PERMISSION_PROGRAM_ID)]
+    pub permission_program: UncheckedAccount<'info>,
+    /// CHECK: ephemeral rent vault
+    #[account(mut, address = EPHEMERAL_VAULT_ID)]
+    pub ephemeral_vault: UncheckedAccount<'info>,
+    /// CHECK: magic program
+    #[account(address = MAGIC_PROGRAM_ID)]
+    pub magic_program: UncheckedAccount<'info>,
+    /// CHECK: instructions sysvar, read to verify the Hydra crank caller
+    #[account(address = INSTRUCTIONS_ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct Claim<'info> {
+    pub owner: Signer<'info>,
+    #[account(mut, seeds = [VAULT_SEED, owner.key().as_ref()], bump = vault.bump, has_one = owner)]
+    pub vault: Account<'info, Vault>,
+    #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+}
+
+#[commit]
+#[derive(Accounts)]
+pub struct CommitRecord<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+    #[account(mut, address = market.call)]
+    pub call: Account<'info, Call>,
+}
+
+#[commit]
+#[derive(Accounts)]
+pub struct CashOut<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    #[account(mut, seeds = [VAULT_SEED, owner.key().as_ref()], bump = vault.bump, has_one = owner)]
+    pub vault: Account<'info, Vault>,
+}
+
+#[derive(Accounts)]
+pub struct StartVolCrank<'info> {
+    pub admin: Signer<'info>,
+    #[account(mut, seeds = [VOLBOOK_SEED], bump = volbook.bump)]
+    pub volbook: Account<'info, VolBook>,
+    /// CHECK: Hydra crank PDA, checked in the handler
+    #[account(mut)]
+    pub crank: UncheckedAccount<'info>,
+    /// CHECK: ephemeral rent vault
+    #[account(mut, address = EPHEMERAL_VAULT_ID)]
+    pub ephemeral_vault: UncheckedAccount<'info>,
+    /// CHECK: magic program
+    #[account(address = MAGIC_PROGRAM_ID)]
+    pub magic_program: UncheckedAccount<'info>,
+    /// CHECK: Hydra ephemeral program
+    #[account(address = hydra_api::ephemeral::ID)]
+    pub hydra_program: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct VolTick<'info> {
+    #[account(mut, seeds = [VOLBOOK_SEED], bump = volbook.bump)]
+    pub volbook: Account<'info, VolBook>,
+    /// CHECK: checked in read_price
+    pub feed_sol: UncheckedAccount<'info>,
+    /// CHECK: checked in read_price
+    pub feed_btc: UncheckedAccount<'info>,
+    /// CHECK: checked in read_price
+    pub feed_eth: UncheckedAccount<'info>,
+    /// CHECK: instructions sysvar
+    #[account(address = INSTRUCTIONS_ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+// --------------------------------------------------------------------- events
+
+#[event]
+pub struct CallOpened { pub market: Pubkey, pub caller: Pubkey, pub id: u64, pub bell_ts: i64, pub horizon_secs: u32 }
+#[event]
+pub struct CallSealed { pub market: Pubkey, pub call: Pubkey, pub slot: u64 }
+#[event]
+pub struct CrankStarted { pub market: Pubkey, pub crank: Pubkey, pub interval_slots: u64, pub iterations: u64 }
+#[event]
+pub struct Backed { pub market: Pubkey, pub owner: Pubkey, pub side: u8, pub amount: u64, pub slot: u64 }
+#[event]
+pub struct EntryLocked { pub market: Pubkey, pub slot: u64, pub positions: u8 }
+#[event]
+pub struct CallSettled { pub market: Pubkey, pub outcome: u8, pub coin: u8, pub side: u8, pub target_bps: u32, pub entry_price: i64, pub exit_price: i64, pub receipts_ok: bool }
+#[event]
+pub struct Claimed { pub market: Pubkey, pub owner: Pubkey, pub amount: u64 }
+#[event]
+pub struct CashedOut { pub owner: Pubkey, pub amount: u64 }
+
+#[error_code]
+pub enum SealedCallError {
+    #[msg("Stake is below the minimum")]
+    StakeTooSmall,
+    #[msg("Bell or horizon out of range")]
+    BadTiming,
+    #[msg("This call is already sealed; sealed calls can't be changed")]
+    AlreadySealed,
+    #[msg("Unknown coin")]
+    BadCoin,
+    #[msg("Unknown side")]
+    BadSide,
+    #[msg("Target is below this coin's volatility-scaled minimum")]
+    TargetTooSmall,
+    #[msg("Fields don't match the hash stored on Solana")]
+    CommitmentMismatch,
+    #[msg("Market is not open")]
+    NotOpen,
+    #[msg("The bell has rung; entries are closed")]
+    PastBell,
+    #[msg("Only the caller can do this")]
+    NotCaller,
+    #[msg("Crank already started")]
+    CrankExists,
+    #[msg("Crank address doesn't match")]
+    BadCrank,
+    #[msg("The call isn't sealed yet")]
+    NotSealed,
+    #[msg("The caller is already in through the bond")]
+    CallerCannotBack,
+    #[msg("Not enough balance in the vault")]
+    InsufficientFunds,
+    #[msg("Arithmetic overflow")]
+    Overflow,
+    #[msg("Market is full")]
+    MarketFull,
+    #[msg("Market is not settled yet")]
+    NotSettled,
+    #[msg("Nothing to claim")]
+    NothingToClaim,
+    #[msg("Only the admin can do this")]
+    NotAdmin,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn touch_long_and_short() {
+        assert!(target_touched(100_000, 100_050, LONG, 5));
+        assert!(!target_touched(100_000, 100_049, LONG, 5));
+        assert!(target_touched(100_000, 99_950, SHORT, 5));
+        assert!(!target_touched(100_000, 100_050, SHORT, 5));
+    }
+    #[test]
+    fn payouts_balance() {
+        // tail 3 SOL, fade 2 SOL, hit: cut 0.2, tails share 1.8
+        let (t, f) = (3_000_000_000u64, 2_000_000_000u64);
+        let cut = f * CALLER_CUT_PCT / 100;
+        let a = payout(TAIL, 1_000_000_000, TAIL, t, f, cut, false).unwrap();
+        let b = payout(TAIL, 2_000_000_000, TAIL, t, f, cut, false).unwrap();
+        assert!(a + b + cut <= t + f);
+        assert_eq!(payout(FADE, 2_000_000_000, TAIL, t, f, cut, false).unwrap(), 0);
+        assert_eq!(payout(FADE, 7, FADE, t, f, 0, true).unwrap(), 7);
+    }
+    #[test]
+    fn commitment_changes_with_any_field() {
+        let s = [7u8; 32];
+        let a = commitment_of(0, LONG, 50, &s);
+        assert_ne!(a, commitment_of(1, LONG, 50, &s));
+        assert_ne!(a, commitment_of(0, SHORT, 50, &s));
+        assert_ne!(a, commitment_of(0, LONG, 51, &s));
+    }
+}

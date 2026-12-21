@@ -1,0 +1,19 @@
+[toolchain]
+anchor_version = "1.0.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.devnet]
+sealed_call = "Cz5cMUr8rZnkqoikqpM4uP4YicuwbSAYho4hUzofDQpL"
+
+[programs.localnet]
+sealed_call = "Cz5cMUr8rZnkqoikqpM4uP4YicuwbSAYho4hUzofDQpL"
+
+[provider]
+cluster = "devnet"
+wallet = "keys/admin.json"
+
+[scripts]
+test = "npx tsx scripts/smoke.ts"
