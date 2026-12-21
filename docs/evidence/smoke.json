@@ -1,0 +1,28 @@
+{
+  "at": "2026-12-21T23:33:55.923Z",
+  "market": "2LGyWxgpFQESxSZVERygJcfQq8LqrH6WCfvq3L5B3YW3",
+  "call": "CNF6GNmBQbXXFSpV5m8XxVkRgbCeLKhkuBNYCtcJTtaS",
+  "denial": {
+    "anon": "null",
+    "stranger": "null",
+    "caller": "null"
+  },
+  "sigs": {
+    "vault_caller": "KxhDdfqrtvS81JWRyUMGu5aZ9yUkQomjnhb8kkHdB8saPYgPXbKwYSfjbEAnYtTB7b8DmNqtjY46HZskpfJXaWL",
+    "vault_tailer": "5KDt3kpNGpG989magc8D4Fg6k44UboJTeqPWv8HTvx9ag86gB8F9xHUrUYarMaEy66nsUxu6e8sfQ6siYANTZZ13",
+    "vault_fader": "5psc4x3Hf57LodHJNrhNfVpib8bDVPbqi3hXfq9znbd7sETArzY5dmemXhUAeFEj4dsDep7its2SsBtj9dqzG4ta",
+    "create": "5o8QHDtFHPbyDWxTEf6h6GVYSiR2Nk5RY7LbthSLjPfFJ2fBjz3KfWAdU7jRT3DK3HWGWdBXqZmiBQkVS1LTme58",
+    "seal": "QEWadhNkjKQC5n8z5V7KpVVccruFcCLS4jZAZm6R92Df4NDSHe9Q27iczmxCEFxbsxoqm9xcuK17LwHaHQcSawx",
+    "crank": "5193s8vxhakJKgeNuaJW1e6WhcdPHxNa8YV613UZys7YjxxU8f1RtNm1kvR2cpa8TUqTv17Q3Y7WrW4eAmiQ3c2A",
+    "tail": "3mShbovi5aYc2DMNNHdZDyxxgZq7csp4GcTng2DQz4jLT4sG7JZT9Z83Aq8pXg3WgM8EAKFBZv8Z8gHqfp5Rp2fp",
+    "fade": "v9kLaFMBDbN4HUyR7T4suz13Bn7RfW3jhkoo3PU8G2TinWdUTeTfxHjFWwTaCFqqQw326axrFgfYEuQZ3VBnU83",
+    "claim_caller": "2bYUdYPbZNeKCCEsf2SaB6bRbQP5fT6Bs3o9ibLrMdEQLkazYSU2tNJtNf7EY9zDmyaK1qeiESr7fP87yUq6WTu7",
+    "claim_tailer": "2akBgToXgXkJoioS2CbiQjQTqdwW7cXKCQXwPC4EdeBBzWVU6ZETfAZWAa7pLdWFJYJxxXtXt3z29kmafPVd3eht",
+    "claim_fader": "59fQfUNV6znhfKtsGVeyMoTBpfHFwSB5aDaozcBVKwzm9FVnNpwiqkvFMh3Me9c2wFd3HuVusTuJbk1PQnuEw1sq",
+    "record": "2FZ4UxPdMndQF2SfRqgArrGg3ycCRQ5nXJNb7zVc21DZ97Ltsg3k9b2AAKV5Aur5feXactD4WBmqnY43jZAm8YN",
+    "cashOut": "8oxpgdXc7z7zEXMqmjPDUKrNzx6iW6qsbqHX91Q9rb2Ve7uUda715ZUPgUXKxUriKKp2AN3421oiTGwtMAf3hM9",
+    "withdraw": "4SCPgg2y6HQEz38hRKM731Xdt5CSjeYZvfp852WgmgQyuiRRmjkbfiHw2NZKYtSrYAdMD6bQ6pFviYRqVj9WGJTM"
+  },
+  "outcome": "Expired",
+  "receiptsOk": true
+}

@@ -1,0 +1,15 @@
+[package]
+name = "hostile-reader"
+version = "0.1.0"
+description = "Test only: tries to read a sealed call from another program and leak it"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "hostile_reader"
+
+[features]
+no-entrypoint = []
+
+[dependencies]
+pinocchio = "0.9"

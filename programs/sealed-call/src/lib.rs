@@ -48,6 +48,8 @@ pub const INSTRUCTIONS_ID: Pubkey = pubkey!("Sysvar1nstructions11111111111111111
 pub const MAX_PRICE_AGE: i64 = 10;
 /// A call that is not sealed, or cannot get a price, this long after the bell is void.
 pub const VOID_AFTER_BELL: i64 = 60;
+/// If the crank ever stops, anyone can refund the market this long after it should have ended.
+pub const RESCUE_AFTER_END: i64 = 180;
 pub const MAX_POSITIONS: usize = 48;
 /// The caller earns this share (percent) of the Fade pool, only when the call hits.
 pub const CALLER_CUT_PCT: u64 = 10;
@@ -272,7 +274,8 @@ pub mod sealed_call {
         market.sealed = true;
         market.sealed_ts = Clock::get()?.unix_timestamp;
         market.sealed_slot = Clock::get()?.slot;
-        market.min_target_bps = min;
+        // Kept in the private account: the minimum differs per coin, so it would leak the coin.
+        call.min_target_bps = min;
         emit!(CallSealed { market: market.key(), call: call_key, slot: market.sealed_slot });
         Ok(())
     }
@@ -302,7 +305,8 @@ pub mod sealed_call {
             &ctx.accounts.magic_program.to_account_info(),
             &CreateArgs {
                 seed,
-                authority: ctx.accounts.caller.key().to_bytes(),
+                // No cancel authority: a losing caller can't stop the clock.
+                authority: [0u8; 32],
                 start_slot: Clock::get()?.slot + interval_slots,
                 interval_slots,
                 remaining: iterations,
@@ -325,9 +329,17 @@ pub mod sealed_call {
         let market = &mut ctx.accounts.market;
         require!(market.status == status::OPEN, SealedCallError::NotOpen);
         require!(market.sealed, SealedCallError::NotSealed);
+        require!(market.crank != Pubkey::default(), SealedCallError::NoCrank);
         require!(Clock::get()?.unix_timestamp < market.bell_ts, SealedCallError::PastBell);
         let owner = ctx.accounts.owner.key();
         require_keys_neq!(owner, market.caller, SealedCallError::CallerCannotBack);
+
+        // Followers can only tail up to the caller's own bond. Together with the bond going to
+        // tailers on a miss, this means a caller can't profit by fading their own call.
+        if side == TAIL {
+            let followers = tail_followers(market).checked_add(amount).ok_or(SealedCallError::Overflow)?;
+            require!(followers <= market.bond, SealedCallError::TailRoomFull);
+        }
 
         let vault = ctx.accounts.vault.to_account_info();
         let keep = Rent::get()?.minimum_balance(vault.data_len());
@@ -424,6 +436,7 @@ pub mod sealed_call {
                 market.revealed_coin = call.coin;
                 market.revealed_side = call.side;
                 market.revealed_target_bps = call.target_bps;
+                market.min_target_bps = call.min_target_bps;
                 market.revealed_salt = call.salt;
                 market.entry_price = call.entry_price;
                 market.exit_price = call.exit_price;
@@ -453,18 +466,38 @@ pub mod sealed_call {
         Ok(())
     }
 
+    /// Anyone can call this if a market never settled: everyone gets their stake back.
+    pub fn rescue(ctx: Context<Rescue>) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let market = &mut ctx.accounts.market;
+        require!(market.status != status::SETTLED, SealedCallError::NotOpen);
+        require!(now > market.bell_ts + market.horizon_secs as i64 + RESCUE_AFTER_END, SealedCallError::NotStalled);
+        market.outcome = outcome::VOID;
+        market.refund = true;
+        market.status = status::SETTLED;
+        market.settled_ts = now;
+        emit!(CallSettled { market: market.key(), outcome: outcome::VOID, coin: 0, side: 0, target_bps: 0, entry_price: 0, exit_price: 0, receipts_ok: false });
+        Ok(())
+    }
+
     /// Pay a settled position (and the caller's cut) into the owner's vault on the rollup.
     pub fn claim(ctx: Context<Claim>) -> Result<()> {
         let owner = ctx.accounts.owner.key();
         let market = &mut ctx.accounts.market;
         require!(market.status == status::SETTLED, SealedCallError::NotSettled);
-        let winner = if market.outcome == outcome::HIT { TAIL } else { FADE };
-        let (tail_pool, fade_pool, cut, refund, caller) =
-            (market.tail_pool, market.fade_pool, market.caller_cut, market.refund, market.caller);
+        let pools = Pools {
+            hit: market.outcome == outcome::HIT,
+            refund: market.refund,
+            bond: market.bond,
+            tail_followers: tail_followers(market),
+            fade: market.fade_pool,
+            cut: market.caller_cut,
+        };
+        let (cut, refund, caller) = (market.caller_cut, market.refund, market.caller);
         let mut total: u64 = 0;
         for p in market.positions.iter_mut().filter(|p| p.owner == owner && !p.claimed) {
             p.claimed = true;
-            total = total.checked_add(payout(p.side, p.amount, winner, tail_pool, fade_pool, cut, refund)?).ok_or(SealedCallError::Overflow)?;
+            total = total.checked_add(pools.payout(p.side, p.amount, p.owner == caller)?).ok_or(SealedCallError::Overflow)?;
         }
         if owner == caller && !market.cut_paid && cut > 0 && !refund {
             market.cut_paid = true;
@@ -570,12 +603,26 @@ fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()
     Ok(())
 }
 
-fn payout(side: u8, amount: u64, winner: u8, tail_pool: u64, fade_pool: u64, cut: u64, refund: bool) -> Result<u64> {
-    if refund { return Ok(amount); }
-    if side != winner { return Ok(0); }
-    let (win_pool, lose_pool) = if winner == TAIL { (tail_pool, fade_pool.saturating_sub(cut)) } else { (fade_pool, tail_pool) };
-    let share = (amount as u128) * (lose_pool as u128) / (win_pool as u128);
-    Ok(amount.checked_add(share as u64).ok_or(SealedCallError::Overflow)?)
+/// Everything staked on Tail apart from the caller's bond.
+fn tail_followers(m: &Market) -> u64 { m.tail_pool.saturating_sub(m.bond) }
+
+/// The money rules, in one place.
+/// Hit: Tail (bond included) splits the Fade pool, after the caller's cut.
+/// Miss: Fade splits the followers' Tail stakes; the caller's bond goes to those followers.
+/// Miss with no followers: Fade splits the bond.
+pub struct Pools { pub hit: bool, pub refund: bool, pub bond: u64, pub tail_followers: u64, pub fade: u64, pub cut: u64 }
+impl Pools {
+    pub fn payout(&self, side: u8, amount: u64, is_bond: bool) -> Result<u64> {
+        let share = |pot: u64, of: u64| -> u64 { if of == 0 { 0 } else { (amount as u128 * pot as u128 / of as u128) as u64 } };
+        if self.refund { return Ok(amount); }
+        let paid = match (self.hit, side == TAIL) {
+            (true, true) => amount.checked_add(share(self.fade - self.cut, self.bond + self.tail_followers)),
+            (true, false) => Some(0),
+            (false, true) => Some(if is_bond { 0 } else { share(self.bond, self.tail_followers) }),
+            (false, false) => amount.checked_add(share(if self.tail_followers > 0 { self.tail_followers } else { self.bond }, self.fade)),
+        };
+        Ok(paid.ok_or(SealedCallError::Overflow)?)
+    }
 }
 
 pub fn target_touched(entry: i64, price: i64, side: u8, target_bps: u32) -> bool {
@@ -701,6 +748,7 @@ pub struct Call {
     pub side: u8,
     pub target_bps: u32,
     pub salt: [u8; 32],
+    pub min_target_bps: u32,
     pub entry_price: i64,
     pub last_price: i64,
     pub exit_price: i64,
@@ -930,6 +978,13 @@ pub struct Tick<'info> {
 }
 
 #[derive(Accounts)]
+pub struct Rescue<'info> {
+    pub anyone: Signer<'info>,
+    #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+}
+
+#[derive(Accounts)]
 pub struct Claim<'info> {
     pub owner: Signer<'info>,
     #[account(mut, seeds = [VAULT_SEED, owner.key().as_ref()], bump = vault.bump, has_one = owner)]
@@ -1053,6 +1108,12 @@ pub enum SealedCallError {
     NothingToClaim,
     #[msg("Only the admin can do this")]
     NotAdmin,
+    #[msg("The clock hasn't been started for this call")]
+    NoCrank,
+    #[msg("No Tail room left: followers can only tail up to the caller's bond")]
+    TailRoomFull,
+    #[msg("This market can still settle on its own")]
+    NotStalled,
 }
 
 #[cfg(test)]
@@ -1065,16 +1126,52 @@ mod tests {
         assert!(target_touched(100_000, 99_950, SHORT, 5));
         assert!(!target_touched(100_000, 100_050, SHORT, 5));
     }
+    fn pools(hit: bool, bond: u64, t: u64, f: u64) -> Pools {
+        Pools { hit, refund: false, bond, tail_followers: t, fade: f, cut: if hit { f * CALLER_CUT_PCT / 100 } else { 0 } }
+    }
     #[test]
-    fn payouts_balance() {
-        // tail 3 SOL, fade 2 SOL, hit: cut 0.2, tails share 1.8
-        let (t, f) = (3_000_000_000u64, 2_000_000_000u64);
-        let cut = f * CALLER_CUT_PCT / 100;
-        let a = payout(TAIL, 1_000_000_000, TAIL, t, f, cut, false).unwrap();
-        let b = payout(TAIL, 2_000_000_000, TAIL, t, f, cut, false).unwrap();
-        assert!(a + b + cut <= t + f);
-        assert_eq!(payout(FADE, 2_000_000_000, TAIL, t, f, cut, false).unwrap(), 0);
-        assert_eq!(payout(FADE, 7, FADE, t, f, 0, true).unwrap(), 7);
+    fn hit_pays_tail_and_the_caller() {
+        let p = pools(true, 1_000_000_000, 1_000_000_000, 2_000_000_000);
+        assert_eq!(p.payout(TAIL, 1_000_000_000, true).unwrap(), 1_900_000_000);
+        assert_eq!(p.payout(TAIL, 1_000_000_000, false).unwrap(), 1_900_000_000);
+        assert_eq!(p.payout(FADE, 2_000_000_000, false).unwrap(), 0);
+    }
+    #[test]
+    fn miss_pays_fade_and_the_bond_goes_to_tailers() {
+        let p = pools(false, 100, 80, 50);
+        assert_eq!(p.payout(TAIL, 100, true).unwrap(), 0);
+        assert_eq!(p.payout(TAIL, 80, false).unwrap(), 100);
+        assert_eq!(p.payout(FADE, 50, false).unwrap(), 130);
+        assert_eq!(pools(false, 100, 0, 50).payout(FADE, 50, false).unwrap(), 150);
+    }
+    #[test]
+    fn never_pays_out_more_than_the_pools() {
+        let mut x = 7u64;
+        let mut rnd = |m: u64| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) % m + 1 };
+        for i in 0..20_000 {
+            let (bond, t1, t2, f1, f2) = (rnd(1_000_000), rnd(1_000_000), rnd(1_000_000), rnd(1_000_000), rnd(1_000_000));
+            let p = pools(i % 2 == 0, bond, t1 + t2, f1 + f2);
+            let out = p.payout(TAIL, bond, true).unwrap() + p.payout(TAIL, t1, false).unwrap() + p.payout(TAIL, t2, false).unwrap()
+                + p.payout(FADE, f1, false).unwrap() + p.payout(FADE, f2, false).unwrap() + p.cut;
+            assert!(out <= bond + t1 + t2 + f1 + f2);
+        }
+    }
+    /// A caller who knows the call will miss, and plays Tail and Fade from other wallets too,
+    /// never ends up ahead, for any mix of stakes the program accepts.
+    #[test]
+    fn a_caller_cannot_profit_from_a_deliberate_miss() {
+        let mut x = 99u64;
+        let mut rnd = |m: u64| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) % m };
+        for _ in 0..50_000 {
+            let bond = rnd(1_000_000) + 1;
+            let tail = rnd(bond + 1); // the program rejects more than this
+            let own_tail = rnd(tail + 1);
+            let (own_fade, others_fade) = (rnd(1_000_000) + 1, rnd(1_000_000));
+            let p = pools(false, bond, tail, own_fade + others_fade);
+            let spent = bond + own_tail + own_fade;
+            let back = p.payout(TAIL, own_tail, false).unwrap() + p.payout(FADE, own_fade, false).unwrap();
+            assert!(back <= spent, "bond {bond} tail {tail} own {own_tail}/{own_fade} others {others_fade}");
+        }
     }
     #[test]
     fn commitment_changes_with_any_field() {

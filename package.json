@@ -7,7 +7,11 @@
   "scripts": {
     "build:program": "anchor build && cargo build-sbf --arch v3 --tools-version v1.59 --sbf-out-dir target/v3",
     "test:program": "cargo test -p sealed-call",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "setup": "tsx scripts/setup.ts",
+    "attack": "tsx scripts/attack.ts",
+    "rules": "tsx scripts/rules.ts",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.32.1",

@@ -1,0 +1,68 @@
+{
+  "at": "2026-12-21T23:38:07.356Z",
+  "market": "9jzDmc1ggewhzMtmaEk3yB2KUfzy81VaK1YmgD8a2EHb",
+  "attempts": 12,
+  "rejected": 12,
+  "results": [
+    {
+      "attempt": "back a call before it is sealed",
+      "rejected": true,
+      "reason": "NotSealed"
+    },
+    {
+      "attempt": "seal different fields than the hash on Solana",
+      "rejected": true,
+      "reason": "CommitmentMismatch"
+    },
+    {
+      "attempt": "seal someone else's call",
+      "rejected": true,
+      "reason": "error 2006"
+    },
+    {
+      "attempt": "back a call before its clock is started",
+      "rejected": true,
+      "reason": "NoCrank"
+    },
+    {
+      "attempt": "seal a second time",
+      "rejected": true,
+      "reason": "AlreadySealed"
+    },
+    {
+      "attempt": "caller cancels the clock",
+      "rejected": true,
+      "reason": "error 4"
+    },
+    {
+      "attempt": "tail more than the caller's bond",
+      "rejected": true,
+      "reason": "TailRoomFull"
+    },
+    {
+      "attempt": "caller backs their own call",
+      "rejected": true,
+      "reason": "CallerCannotBack"
+    },
+    {
+      "attempt": "run the tick by hand, not from the crank",
+      "rejected": true,
+      "reason": "Simulation failed. \nMessage: transaction verification error: Error processing Instruction 0: Incorrect authority provide"
+    },
+    {
+      "attempt": "force a refund while the market is live",
+      "rejected": true,
+      "reason": "NotStalled"
+    },
+    {
+      "attempt": "claim before settlement",
+      "rejected": true,
+      "reason": "NotSettled"
+    },
+    {
+      "attempt": "back after the bell",
+      "rejected": true,
+      "reason": "NotOpen"
+    }
+  ]
+}

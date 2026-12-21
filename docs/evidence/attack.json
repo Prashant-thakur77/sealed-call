@@ -1,0 +1,173 @@
+{
+  "at": "2026-12-21T23:31:28.056Z",
+  "call": "FZGPbyq2EqUnDmRyjsWbdAP3P85fWABeKPadoLRrHpZK",
+  "sealSig": "34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c",
+  "probes": 27,
+  "leaked": 0,
+  "hostileControlWorks": true,
+  "secondSeal": "Simulation failed. \nMessage: transaction verification error: Error processing Instruction 0: custom program error: 0x1772. \n\nCatch the `SendTransactionError` and call `getLogs()` on it for full detail",
+  "results": [
+    {
+      "who": "anonymous",
+      "probe": "getAccountInfo",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"context\":{\"slot\":1113780471},\"value\":null}}"
+    },
+    {
+      "who": "anonymous",
+      "probe": "getMultipleAccounts",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"context\":{\"slot\":1113780479},\"value\":[null,{\"lamports\":16370550,\"data\":[\"277VNwDjxprYR5qjkVYXvFvqCxLqE1vtgnL7lKodciG1Hh+HBwNKPmEARNixEq1R7YzOgQqkU1DJ4p6ahQV2DMtvxXmN/dHsSf/xmqIBAACtPPFqWWCNwHVkrBxe3DMQEDJrUlXXQrFiE4Z3fNLH+ADI"
+    },
+    {
+      "who": "anonymous",
+      "probe": "getProgramAccounts",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}"
+    },
+    {
+      "who": "anonymous",
+      "probe": "getTransaction(seal, base64)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "anonymous",
+      "probe": "getTransaction(seal, json)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "anonymous",
+      "probe": "getTransaction(seal, jsonParsed)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "anonymous",
+      "probe": "getSignaturesForAddress",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}"
+    },
+    {
+      "who": "stranger",
+      "probe": "getAccountInfo",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"context\":{\"slot\":1113780533},\"value\":null}}"
+    },
+    {
+      "who": "stranger",
+      "probe": "getMultipleAccounts",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"context\":{\"slot\":1113780541},\"value\":[null,{\"lamports\":16370550,\"data\":[\"277VNwDjxprYR5qjkVYXvFvqCxLqE1vtgnL7lKodciG1Hh+HBwNKPmEARNixEq1R7YzOgQqkU1DJ4p6ahQV2DMtvxXmN/dHsSf/xmqIBAACtPPFqWWCNwHVkrBxe3DMQEDJrUlXXQrFiE4Z3fNLH+ADI"
+    },
+    {
+      "who": "stranger",
+      "probe": "getProgramAccounts",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}"
+    },
+    {
+      "who": "stranger",
+      "probe": "getTransaction(seal, base64)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "stranger",
+      "probe": "getTransaction(seal, json)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "stranger",
+      "probe": "getTransaction(seal, jsonParsed)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "stranger",
+      "probe": "getSignaturesForAddress",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}"
+    },
+    {
+      "who": "caller",
+      "probe": "getAccountInfo",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"context\":{\"slot\":1113780594},\"value\":null}}"
+    },
+    {
+      "who": "caller",
+      "probe": "getMultipleAccounts",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"context\":{\"slot\":1113780602},\"value\":[null,{\"lamports\":16370550,\"data\":[\"277VNwDjxprYR5qjkVYXvFvqCxLqE1vtgnL7lKodciG1Hh+HBwNKPmEARNixEq1R7YzOgQqkU1DJ4p6ahQV2DMtvxXmN/dHsSf/xmqIBAACtPPFqWWCNwHVkrBxe3DMQEDJrUlXXQrFiE4Z3fNLH+ADI"
+    },
+    {
+      "who": "caller",
+      "probe": "getProgramAccounts",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[]}"
+    },
+    {
+      "who": "caller",
+      "probe": "getTransaction(seal, base64)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "caller",
+      "probe": "getTransaction(seal, json)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "caller",
+      "probe": "getTransaction(seal, jsonParsed)",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"slot\":1113780429,\"transaction\":{\"signatures\":[\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\"],\"message\":{\"header\":{\"numRequiredSignatures\":0,\"numReadonlySignedAccounts\":0,\"numReadon"
+    },
+    {
+      "who": "caller",
+      "probe": "getSignaturesForAddress",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[{\"signature\":\"34ePj6evyAAuPM7g6VgHxNVfuh4N8VoRce7YG6cxfnh7zgtNSnVF8AMJ3kFqgn4AFDeXD2TGFhPSQdy4nUS9hc7c\",\"slot\":1113780429,\"err\":null,\"memo\":null,\"blockTime\":1797895882,\"confirmationStatus\":\"finalized\"}]}"
+    },
+    {
+      "who": "stranger",
+      "probe": "simulateTransaction returning the call account",
+      "leaked": false,
+      "response": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"slot\":1113780666},\"value\":{\"accounts\":null,\"err\":{\"InstructionError\":[0,{\"Custom\":6017}]},\"fee\":null,\"innerInstructions\":null,\"loadedAccountsDataSize\":null,\"loadedAddresses\":null,\"logs\":[],\"postBalances\":null,\"post"
+    },
+    {
+      "who": "anonymous",
+      "probe": "simulateTransaction returning the call account",
+      "leaked": false,
+      "response": "{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"slot\":1113780685},\"value\":{\"accounts\":null,\"err\":{\"InstructionError\":[0,{\"Custom\":6017}]},\"fee\":null,\"innerInstructions\":null,\"loadedAccountsDataSize\":null,\"loadedAddresses\":null,\"logs\":[],\"postBalances\":null,\"post"
+    },
+    {
+      "who": "stranger",
+      "probe": "sendTransaction touching the call account",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32003,\"message\":\"transaction verification error: Error processing Instruction 0: custom program error: 0x1781\"},\"id\":1}"
+    },
+    {
+      "who": "stranger",
+      "probe": "hostile program reads the sealed coin",
+      "leaked": false,
+      "response": "{\"error\":\"Access denied\"}{\"error\":\"Access denied\"}"
+    },
+    {
+      "who": "stranger",
+      "probe": "hostile program, bundled with a SEALED CALL instruction",
+      "leaked": false,
+      "response": "{\"error\":\"Access denied\"}{\"error\":\"Access denied\"}"
+    },
+    {
+      "who": "base layer",
+      "probe": "getAccountInfo on Solana",
+      "leaked": false,
+      "response": "{\"jsonrpc\":\"2.0\",\"result\":{\"context\":{\"slot\":535668880,\"apiVersion\":\"4.5.0-rc.1+cloudbreak0.3.0-dev.gitb16e70f.grpc18.0.0-rc5\"},\"value\":{\"lamports\":714796,\"data\":[\"PuepOpqWU8RhAETYsRKtUe2MzoEKpFNQyeKemoUFdgzLb8V5jf3R7En/8ZqiAQAArTzxallgjcB1ZKwcXtwzEBAya1JV10Kx"
+    }
+  ]
+}
