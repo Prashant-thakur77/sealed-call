@@ -1,0 +1,15 @@
+hackathon/
+keys/
+.env
+.env.*
+!.env.example
+node_modules/
+target/
+.anchor/
+test-ledger/
+dist/
+.next/
+.vercel/
+.wrangler/
+*.log
+.DS_Store
