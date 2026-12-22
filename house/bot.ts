@@ -31,10 +31,11 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
   async function openCall(n: number, t: number) {
     const who = callers[n % 3], [vbInfo, ...feeds] = await Promise.all([er.getAccountInfo(volbookPda()), ...COINS.map((c) => er.getAccountInfo(new PublicKey(c.feed)))]);
     const vb = decodeVolbook(vbInfo!.data), move = feeds.map((f, i) => decodePrice(f!.data).price / (vb.lastPrice[i] / 1e8) - 1);
-    let coin = move.reduce((b, v, i) => (Math.abs(v) > Math.abs(move[b]) ? i : b), 0), side: number = move[coin] >= 0 ? LONG : SHORT;
-    if (who === kp.contrarian) side = side === LONG ? SHORT : LONG;
-    if (who === kp.coinflip) { coin = Math.floor(Math.random() * 3); side = Math.random() < 0.5 ? LONG : SHORT; }
-    const targetBps = Math.ceil(minTargetBps(vb, coin, HORIZON) * (1.05 + Math.random() * 0.25));
+    // The coin is random and the side only leans with the bot's style, so public prices don't give a call away.
+    const coin = Math.floor(Math.random() * 3), trend: number = move[coin] >= 0 ? LONG : SHORT, against = trend === LONG ? SHORT : LONG, r = Math.random();
+    const side = who === kp.coinflip ? (r < 0.5 ? LONG : SHORT) : who === kp.contrarian ? (r < 0.65 ? against : trend) : r < 0.65 ? trend : against;
+    // The smallest target allowed, with room for the volatility to move a little before the seal lands.
+    const targetBps = minTargetBps({ ...vb, varBps2: vb.varBps2.map((v) => v * 1.06) }, coin, HORIZON);
     const fields = { coin, side, targetBps, salt: crypto.getRandomValues(new Uint8Array(32)) }, id = BigInt(Date.now()), call = callPda(who.publicKey, id), market = marketPda(call);
     const seed = crypto.getRandomValues(new Uint8Array(32));
     await send(base, [await ix.createCall(who.publicKey, { id, commitment: await commitmentOf(fields), bond: BigInt(BOND), bellSecs: BELL, horizonSecs: HORIZON, mode: 1 }), await ix.delegateMarket(who.publicKey, id), await ix.sealAndDelegate(who.publicKey, id, fields, seed)], [who]);
@@ -48,13 +49,13 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
     const left = m.bellTs - t;
     if (m.status !== 0 || !m.sealed || left < 4) return;
     const full = decodeMarket(m.address, (await er.getAccountInfo(m.address))!.data);
-    const house = callers.some((c) => c.publicKey.equals(m.caller));
     for (const [i, fan] of fans.entries()) {
       if (full.positions.some((p) => p.owner.equals(fan.publicKey))) continue;
       if (i === 1 && left > 40) continue; // the second fan waits to see which side is short
-      const tails = full.tailPool - full.bond, amount = BigInt((2 + Math.floor(Math.random() * 3)) * 0.01 * SOL);
-      let side = i === 0 ? (house && Math.random() < 0.5 ? TAIL : FADE) : full.fadePool <= tails ? FADE : TAIL;
-      if (!full.fadePool && i === 1) side = FADE;
+      // Fan A puts up a real Fade pool so a Tail pays when it hits. Fan B joins late, on the side that is short.
+      const tails = full.tailPool - full.bond, bond = Number(full.bond), most = 0.16 * SOL;
+      let side = i === 0 || full.fadePool <= tails ? FADE : TAIL;
+      const amount = BigInt(Math.round(Math.min(most, bond * (i === 0 ? 0.6 + Math.random() * 0.2 : 0.1 + Math.random() * 0.15)) / 1e7) * 1e7) || 10_000_000n;
       if (side === TAIL && tails + amount > full.bond / 4n) side = FADE; // leave Tail room for people
       await send(await as(fan), [await ix.back(fan.publicKey, m.address, side, amount)], [fan]);
       log(i ? "fan B" : "fan A", side === TAIL ? "tails" : "fades", m.address.toBase58().slice(0, 6));
@@ -77,7 +78,7 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
       if (!onBase || onBase.owner.equals(PROGRAM_ID)) {
         const put = [await ix.deposit(w.publicKey, BigInt(keep)), await ix.delegateVault(w.publicKey)];
         await send(base, onBase ? [await ix.withdraw(w.publicKey), ...put] : put, [w]); log("vault back on the rollup", w.publicKey.toBase58().slice(0, 6));
-      } else if (onRollup?.owner.equals(PROGRAM_ID) && (onRollup.lamports > high || (!isCaller && onRollup.lamports < 0.1 * SOL))) {
+      } else if (onRollup?.owner.equals(PROGRAM_ID) && (onRollup.lamports > high || (!isCaller && onRollup.lamports < 0.25 * SOL))) {
         await send(await as(w), [await ix.cashOut(w.publicKey)], [w]); log("cashing out", w.publicKey.toBase58().slice(0, 6), onRollup.lamports / SOL);
       }
     }

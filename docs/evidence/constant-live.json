@@ -1,0 +1,13 @@
+{
+ "at": "2026-12-22T01:35:03.488Z",
+ "program": "live program Cz5cMUr8rZnkqoikqpM4uP4YicuwbSAYho4hUzofDQpL",
+ "cases": 150,
+ "differentTotals": 1,
+ "spread": 0,
+ "differentTotalsAtBell": 1,
+ "noiseChecks": 3000,
+ "noiseLow": 26909,
+ "noiseHigh": 43072,
+ "worstModulus": 41,
+ "worstUnevenness": 1.29
+}

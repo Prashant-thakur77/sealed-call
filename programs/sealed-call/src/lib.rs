@@ -343,7 +343,9 @@ pub mod sealed_call {
         let market = &mut ctx.accounts.market;
         require!(market.status == status::OPEN, SealedCallError::NotOpen);
         require!(Clock::get()?.unix_timestamp < market.bell_ts, SealedCallError::PastBell);
-        let min = min_target_bps(&ctx.accounts.volbook, coin, market.horizon_secs);
+        // Worked out for every coin, so the compute used doesn't say which one was called.
+        let mins: [u32; COINS] = core::array::from_fn(|c| min_target_bps(&ctx.accounts.volbook, c as u8, market.horizon_secs));
+        let min = mins[coin as usize];
         require!(target_bps >= min, SealedCallError::TargetTooSmall);
 
         blur(&salt, call.id);
@@ -474,13 +476,14 @@ pub mod sealed_call {
             if gap > market.max_tick_gap_s { market.max_tick_gap_s = gap; }
         }
         market.last_tick_ts = now;
-        let feeds = [&ctx.accounts.feed_sol, &ctx.accounts.feed_btc, &ctx.accounts.feed_eth];
+        // Every tick reads all three feeds, so the work doesn't depend on the coin.
+        let prices = [read_price(&ctx.accounts.feed_sol, 0, now), read_price(&ctx.accounts.feed_btc, 1, now), read_price(&ctx.accounts.feed_eth, 2, now)];
 
         if market.status == status::OPEN && now >= market.bell_ts {
             if !call.sealed {
                 market.status = status::ENDED;
                 market.outcome = outcome::VOID;
-            } else if let Some(p) = read_price(feeds[call.coin as usize], call.coin, now) {
+            } else if let Some(p) = prices[call.coin as usize] {
                 call.entry_price = p;
                 market.status = status::LOCKED;
                 market.lock_ts = now;
@@ -495,7 +498,7 @@ pub mod sealed_call {
         }
 
         if market.status == status::LOCKED {
-            if let Some(p) = read_price(feeds[call.coin as usize], call.coin, now) {
+            if let Some(p) = prices[call.coin as usize] {
                 call.last_price = p;
                 if target_touched(call.entry_price, p, call.side, call.target_bps) {
                     market.status = status::ENDED;
@@ -707,11 +710,15 @@ pub fn commitment_of(coin: u8, side: u8, target_bps: u32, salt: &[u8; 32]) -> [u
     hashv(&[b"sealed-call:v1".as_slice(), &[coin], &[side], &target_bps.to_le_bytes(), salt.as_slice()]).to_bytes()
 }
 
-/// Compute units are public even when an account is private, and they differ by a few units
-/// depending on the side and the price. Burn an amount only the holder of the salt can predict,
-/// far larger than that difference, so the total says nothing about the call.
+/// Compute units are public even when an account is private. The code that reads the call takes
+/// the same path for every coin and side, and this hides whatever is left: it burns an amount only
+/// the holder of the salt can predict. The hash length moves the total in single units, so the
+/// noise can't be removed by dividing out a step size. The loop widens it.
 fn blur(salt: &[u8; 32], nonce: u64) {
+    static ZEROS: [u8; 4096] = [0; 4096];
     let h = hashv(&[b"blur".as_slice(), salt.as_slice(), &nonce.to_le_bytes()]).to_bytes();
+    let len = 32 + (u16::from_le_bytes([h[2], h[3]]) & 0xfff) as usize % 4064;
+    core::hint::black_box(hashv(&[&ZEROS[..len]]));
     let mut x = nonce;
     for _ in 0..(u16::from_le_bytes([h[0], h[1]]) & 0x3ff) {
         x = core::hint::black_box(x.rotate_left(5) ^ 0x9e37);
@@ -749,10 +756,13 @@ impl Pools {
     }
 }
 
+/// Same instructions whatever the side, the price or the answer: no branch, no division.
+/// Prices have 8 decimals and targets are at most MAX_TARGET_BPS, so the products fit in an i64.
+#[inline(never)]
 pub fn target_touched(entry: i64, price: i64, side: u8, target_bps: u32) -> bool {
-    if entry <= 0 || price <= 0 { return false; }
-    let move_bps = (price as i128 - entry as i128) * 10_000 / entry as i128;
-    if side == LONG { move_bps >= target_bps as i128 } else { -move_bps >= target_bps as i128 }
+    let sign = 1 - 2 * (side as i64 & 1); // LONG 1, SHORT -1
+    let short_by = (target_bps as i64).wrapping_mul(entry).wrapping_sub(price.wrapping_sub(entry).wrapping_mul(sign).wrapping_mul(10_000));
+    (core::hint::black_box(short_by.wrapping_sub(1)) as u64 >> 63) != 0
 }
 
 fn isqrt(n: u64) -> u64 {
@@ -1305,6 +1315,19 @@ mod tests {
         assert!(!target_touched(100_000, 100_049, LONG, 5));
         assert!(target_touched(100_000, 99_950, SHORT, 5));
         assert!(!target_touched(100_000, 100_050, SHORT, 5));
+    }
+
+    #[test]
+    fn touch_matches_the_plain_formula() {
+        let mut x = 88_172_645_463_325_252u64;
+        let mut rnd = |n: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x % n };
+        for _ in 0..200_000 {
+            let entry = 1_000_000 + rnd(20_000_000_000_000) as i64;
+            let price = entry + (entry as i128 * (rnd(4_001) as i128 - 2_000) / 100_000) as i64;
+            let (side, bps) = (rnd(2) as u8, 1 + rnd(MAX_TARGET_BPS as u64) as u32);
+            let moved = (price as i128 - entry as i128) * 10_000 * if side == LONG { 1 } else { -1 };
+            assert_eq!(target_touched(entry, price, side, bps), moved >= bps as i128 * entry as i128);
+        }
     }
     fn pools(hit: bool, bond: u64, t: u64, f: u64) -> Pools {
         Pools { hit, refund: false, bond, tail_followers: t, fade: f, cut: if hit { f * CALLER_CUT_PCT / 100 } else { 0 } }
