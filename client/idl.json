@@ -747,6 +747,185 @@
       "args": []
     },
     {
+      "name": "delegate_pot",
+      "discriminator": [
+        45,
+        235,
+        235,
+        203,
+        190,
+        24,
+        118,
+        70
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true
+        },
+        {
+          "name": "buffer_pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  117,
+                  102,
+                  102,
+                  101,
+                  114
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pot"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                178,
+                15,
+                223,
+                211,
+                220,
+                0,
+                16,
+                48,
+                180,
+                249,
+                57,
+                236,
+                116,
+                19,
+                14,
+                173,
+                78,
+                117,
+                28,
+                223,
+                226,
+                73,
+                216,
+                93,
+                140,
+                78,
+                140,
+                113,
+                232,
+                63,
+                227,
+                181
+              ]
+            }
+          }
+        },
+        {
+          "name": "delegation_record_pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  101,
+                  103,
+                  97,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pot"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "delegation_program"
+            }
+          }
+        },
+        {
+          "name": "delegation_metadata_pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  101,
+                  103,
+                  97,
+                  116,
+                  105,
+                  111,
+                  110,
+                  45,
+                  109,
+                  101,
+                  116,
+                  97,
+                  100,
+                  97,
+                  116,
+                  97
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "pot"
+              }
+            ],
+            "program": {
+              "kind": "account",
+              "path": "delegation_program"
+            }
+          }
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner_program",
+          "address": "Cz5cMUr8rZnkqoikqpM4uP4YicuwbSAYho4hUzofDQpL"
+        },
+        {
+          "name": "delegation_program",
+          "address": "DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "delegate_vault",
       "docs": [
         "Move the vault into the private rollup so stakes move instantly with no fees."
@@ -1171,6 +1350,114 @@
           "type": "u64"
         }
       ]
+    },
+    {
+      "name": "draw_pot",
+      "docs": [
+        "Move pot money into the house vault, where it funds the bonds of house calls."
+      ],
+      "discriminator": [
+        207,
+        98,
+        52,
+        121,
+        89,
+        254,
+        228,
+        2
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "pot"
+          ]
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "admin"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_pot",
+      "docs": [
+        "One-time setup of the house pot, which collects the penalty from missed calls."
+      ],
+      "discriminator": [
+        12,
+        101,
+        65,
+        99,
+        215,
+        68,
+        153,
+        102
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
     },
     {
       "name": "init_volbook",
@@ -1861,9 +2148,76 @@
         {
           "name": "instructions_sysvar",
           "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  116
+                ]
+              }
+            ]
+          }
         }
       ],
       "args": []
+    },
+    {
+      "name": "tune",
+      "docs": [
+        "Set the minimum-target multiplier (tenths). Calls already sealed keep their target."
+      ],
+      "discriminator": [
+        87,
+        236,
+        156,
+        99,
+        17,
+        184,
+        198,
+        175
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "volbook"
+          ]
+        },
+        {
+          "name": "volbook",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  111,
+                  108,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "m_x10",
+          "type": "u16"
+        }
+      ]
     },
     {
       "name": "vol_tick",
@@ -1992,6 +2346,19 @@
         227,
         198,
         154
+      ]
+    },
+    {
+      "name": "Pot",
+      "discriminator": [
+        238,
+        118,
+        60,
+        175,
+        178,
+        191,
+        59,
+        58
       ]
     },
     {
@@ -2236,7 +2603,7 @@
     {
       "code": 6021,
       "name": "TailRoomFull",
-      "msg": "No Tail room left: followers can only tail up to the caller's bond"
+      "msg": "No Tail room left: followers can tail up to half the caller's bond"
     },
     {
       "code": 6022,
@@ -2749,6 +3116,29 @@
           {
             "name": "claimed",
             "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Pot",
+      "docs": [
+        "Collects half the bond of every missed call."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "total",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }

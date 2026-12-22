@@ -1,5 +1,6 @@
 import { BorshAccountsCoder, type Idl, Program, AnchorProvider } from "@coral-xyz/anchor";
 import BN from "bn.js";
+import bs58 from "bs58";
 import { Connection, Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import idlJson from "./idl.json";
 
@@ -34,6 +35,7 @@ export const callPda = (caller: PublicKey, id: bigint) => pda([enc.encode("call"
 export const marketPda = (call: PublicKey) => pda([enc.encode("market"), call.toBytes()]);
 export const vaultPda = (owner: PublicKey) => pda([enc.encode("vault"), owner.toBytes()]);
 export const volbookPda = () => pda([enc.encode("volbook")]);
+export const potPda = () => pda([enc.encode("pot")]);
 export const permissionPda = (account: PublicKey) => pda([enc.encode("permission:"), account.toBytes()], PERMISSION_PROGRAM_ID);
 export const crankPda = (sponsor: PublicKey, seed: Uint8Array) => pda([enc.encode("crank"), sponsor.toBytes(), seed], HYDRA_ID);
 
@@ -84,7 +86,51 @@ export function decodeVolbook(data: Uint8Array) {
 export function minTargetBps(vb: { mX10: number; samples: number; varBps2: number[] }, coin: number, horizonSecs: number): number {
   const sigma = vb.samples >= 5 ? Math.max(1, Math.floor(Math.sqrt(vb.varBps2[coin]))) : 8;
   const root = Math.max(1, Math.floor(Math.sqrt(Math.floor((horizonSecs * 100) / 60))));
-  return Math.max(5, Math.floor((vb.mX10 * sigma * root) / 100));
+  return Math.max(3, Math.floor((vb.mX10 * sigma * root) / 100));
+}
+
+/** Money rules, mirrored from the program (see `Pools::payout`). Amounts in lamports. */
+export const CALLER_CUT_PCT = 10n;
+export function payoutOf(m: Pick<Market, "bond" | "tailPool" | "fadePool" | "outcome" | "refund" | "callerCut">, p: Pick<Position, "side" | "amount">): bigint {
+  if (m.refund) return p.amount;
+  const hit = m.outcome === 1, tails = m.tailPool - m.bond;
+  const share = (pot: bigint, of: bigint) => (of === 0n ? 0n : (p.amount * pot) / of);
+  if (p.side === TAIL) return hit ? p.amount + share(m.fadePool - m.callerCut, m.tailPool) : 0n;
+  return hit ? 0n : p.amount + share(tails + m.bond - m.bond / 2n, m.fadePool);
+}
+
+/** Byte offsets inside a Market account, for filtered and sliced listings. */
+export const MARKET_STATUS_OFFSET = 162;
+const POSITIONS_OFFSET = 325;
+export const MARKET_DISCRIMINATOR = Uint8Array.from((idl.accounts ?? []).find((a) => a.name === "Market")!.discriminator);
+export type MarketHead = Omit<Market, "positions"> & { backers?: number };
+function head(address: PublicKey, data: Uint8Array): MarketHead {
+  const buf = new Uint8Array(POSITIONS_OFFSET + 5);
+  buf.set(data.subarray(0, POSITIONS_OFFSET));
+  const { positions: _, ...rest } = decodeMarket(address, buf);
+  return { ...rest, backers: new DataView(data.buffer, data.byteOffset).getUint32(POSITIONS_OFFSET, true) - 1 };
+}
+/** Every market on the rollup without its positions (public, no login needed). */
+export async function listMarkets(conn: Connection, status?: number): Promise<MarketHead[]> {
+  const filters = [{ memcmp: { offset: 0, bytes: bs58.encode(MARKET_DISCRIMINATOR) } }];
+  if (status !== undefined) filters.push({ memcmp: { offset: MARKET_STATUS_OFFSET, bytes: bs58.encode([status]) } });
+  const rows = await conn.getProgramAccounts(PROGRAM_ID, { filters, dataSlice: { offset: 0, length: POSITIONS_OFFSET + 4 } });
+  return rows.map((r) => head(r.pubkey, r.account.data)).sort((a, b) => b.bellTs - a.bellTs);
+}
+
+/** Price from a Lazer feed account on the rollup. The exponent is -8 for every feed. */
+export function decodePrice(data: Uint8Array): { price: number; publishTime: number } {
+  const v = new DataView(data.buffer, data.byteOffset), o = data[40] === 0 ? 74 : 73; // partial verification level carries one more byte
+  return { price: Number(v.getBigInt64(o, true)) / 1e8, publishTime: Number(v.getBigInt64(o + 20, true)) };
+}
+
+/** Sign in to the private rollup: sign a challenge, get a token for this wallet. */
+export async function teeToken(who: PublicKey, sign: (msg: Uint8Array) => Uint8Array): Promise<string> {
+  const { challenge } = await (await fetch(`${TEE_RPC}/auth/challenge?pubkey=${who.toBase58()}`)).json();
+  const r = await fetch(`${TEE_RPC}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pubkey: who.toBase58(), challenge, signature: bs58.encode(sign(enc.encode(challenge))) }) });
+  const { token, error } = await r.json();
+  if (!token) throw new Error(`Rollup sign-in failed: ${error ?? r.status}`);
+  return token;
 }
 
 const dummy = { publicKey: PublicKey.default, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t };
@@ -112,6 +158,10 @@ export const ix = {
   cashOut: (owner: PublicKey) => m().cashOut().accountsPartial({ owner, vault: vaultPda(owner) }).instruction(),
   initVolbook: (admin: PublicKey, mX10: number) => m().initVolbook(mX10).accountsPartial({ admin, volbook: volbookPda() }).instruction(),
   delegateVolbook: (admin: PublicKey) => m().delegateVolbook().accountsPartial({ admin, volbook: volbookPda() }).remainingAccounts(validatorMeta).instruction(),
+  initPot: (admin: PublicKey) => m().initPot().accountsPartial({ admin, pot: potPda() }).instruction(),
+  delegatePot: (admin: PublicKey) => m().delegatePot().accountsPartial({ admin, pot: potPda() }).remainingAccounts(validatorMeta).instruction(),
+  drawPot: (admin: PublicKey) => m().drawPot().accountsPartial({ admin, pot: potPda(), vault: vaultPda(admin) }).instruction(),
+  tune: (admin: PublicKey, mX10: number) => m().tune(mX10).accountsPartial({ admin, volbook: volbookPda() }).instruction(),
   startVolCrank: (admin: PublicKey, seed: Uint8Array, slots: number) => m().startVolCrank(Array.from(seed), new BN(slots)).accountsPartial({ admin, volbook: volbookPda(), crank: crankPda(volbookPda(), seed) }).instruction(),
 };
 

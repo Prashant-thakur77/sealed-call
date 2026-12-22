@@ -1,7 +1,7 @@
 // Tries to break the rules of a live call. Every attempt here must be rejected by the program.
 import { Keypair, LAMPORTS_PER_SOL, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { writeFileSync } from "node:fs";
-import { COINS, FADE, HYDRA_ID, SHORT, TAIL, callPda, commitmentOf, decodeMarket, decodeVolbook, idl, ix, marketPda, minTargetBps, program, send, volbookPda } from "../client/index.ts";
+import { COINS, FADE, HYDRA_ID, SHORT, TAIL, callPda, commitmentOf, decodeMarket, decodeVolbook, idl, ix, marketPda, minTargetBps, potPda, program, send, volbookPda } from "../client/index.ts";
 import { base, fund, tee, waitFor, sleep } from "./lib.ts";
 
 const SOL = LAMPORTS_PER_SOL;
@@ -40,17 +40,18 @@ await send(erC, [await ix.startCrank(caller.publicKey, id, seed)], [caller]);
 const crank = decodeMarket(market, (await erC.getAccountInfo(market))!.data).crank;
 await attempt("seal a second time", async () => send(erC, [await ix.seal(caller.publicKey, id, good)], [caller]));
 await attempt("caller cancels the clock", () => send(erC, [new TransactionInstruction({ programId: HYDRA_ID, keys: [{ pubkey: caller.publicKey, isSigner: true, isWritable: true }, { pubkey: crank, isSigner: false, isWritable: true }, { pubkey: caller.publicKey, isSigner: false, isWritable: true }, { pubkey: new PublicKey("MagicVau1t999999999999999999999999999999999"), isSigner: false, isWritable: true }, { pubkey: new PublicKey("Magic11111111111111111111111111111111111111"), isSigner: false, isWritable: false }], data: Buffer.from([2]) })], [caller]));
-await attempt("tail more than the caller's bond", stake(TAIL, 0.021));
+await attempt("tail more than half the caller's bond", stake(TAIL, 0.011));
 await attempt("caller backs their own call", async () => send(erC, [await ix.back(caller.publicKey, market, FADE, BigInt(0.005 * SOL))], [caller]));
 await attempt("run the tick by hand, not from the crank", async () => {
   const feeds = COINS.map((c) => new PublicKey(c.feed));
-  const i = await (program.methods as any).tick().accountsPartial({ market, call, feedSol: feeds[0], feedBtc: feeds[1], feedEth: feeds[2] }).instruction();
+  const i = await (program.methods as any).tick().accountsPartial({ market, call, feedSol: feeds[0], feedBtc: feeds[1], feedEth: feeds[2], pot: potPda() }).instruction();
   return send(erF, [i], [fan]);
 });
 await attempt("force a refund while the market is live", async () => send(erF, [await ix.rescue(fan.publicKey, market)], [fan]));
+await attempt("take the house pot", async () => send(erF, [await ix.drawPot(fan.publicKey)], [fan]));
 await attempt("claim before settlement", async () => send(erF, [await ix.claim(fan.publicKey, market)], [fan]));
-await send(erF, [await ix.back(fan.publicKey, market, TAIL, BigInt(0.02 * SOL))], [fan]);
-console.log("accepted | tail exactly the caller's bond (allowed)");
+await send(erF, [await ix.back(fan.publicKey, market, TAIL, BigInt(0.01 * SOL))], [fan]);
+console.log("accepted | tail exactly half the caller's bond (allowed)");
 await waitFor("bell", async () => decodeMarket(market, (await erF.getAccountInfo(market))!.data).status >= 1, 90_000);
 await attempt("back after the bell", stake(FADE, 0.005));
 const bad = results.filter((r) => !r.rejected).length;

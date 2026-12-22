@@ -32,6 +32,7 @@ pub const CALL_SEED: &[u8] = b"call";
 pub const MARKET_SEED: &[u8] = b"market";
 pub const VAULT_SEED: &[u8] = b"vault";
 pub const VOLBOOK_SEED: &[u8] = b"volbook";
+pub const POT_SEED: &[u8] = b"pot";
 
 /// MagicBlock pricing oracle (republished Pyth Lazer feeds, read on the ER only).
 pub const ORACLE_PROGRAM_ID: Pubkey = pubkey!("PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd");
@@ -54,14 +55,14 @@ pub const MAX_POSITIONS: usize = 48;
 /// The caller earns this share (percent) of the Fade pool, only when the call hits.
 pub const CALLER_CUT_PCT: u64 = 10;
 pub const MIN_STAKE: u64 = 1_000_000; // 0.001 SOL
-pub const MIN_TARGET_BPS: u32 = 5;
+pub const MIN_TARGET_BPS: u32 = 3;
 pub const MAX_TARGET_BPS: u32 = 5_000;
 /// Default 1-minute volatility (bps) used until the VolBook has enough samples.
 pub const DEFAULT_SIGMA_BPS: u64 = 8;
 pub const VOL_MIN_SAMPLES: u32 = 5;
 /// Accounts listed in every tick; the same list for every coin so the crank template
 /// never reveals which coin was called.
-pub const TICK_METAS: usize = 10;
+pub const TICK_METAS: usize = 11;
 
 pub mod status {
     pub const OPEN: u8 = 0;
@@ -231,7 +232,30 @@ pub mod sealed_call {
         Ok(())
     }
 
+    /// One-time setup of the house pot, which collects the penalty from missed calls.
+    pub fn init_pot(ctx: Context<InitPot>) -> Result<()> {
+        ctx.accounts.pot.admin = ctx.accounts.admin.key();
+        ctx.accounts.pot.bump = ctx.bumps.pot;
+        Ok(())
+    }
+
+    pub fn delegate_pot(ctx: Context<DelegatePot>) -> Result<()> {
+        ctx.accounts.delegate_pot(
+            &ctx.accounts.admin,
+            &[POT_SEED],
+            DelegateConfig { validator: ctx.remaining_accounts.first().map(|a| a.key()), ..Default::default() },
+        )?;
+        Ok(())
+    }
+
     // ------------------------------------------------------- private rollup (ER)
+
+    /// Move pot money into the house vault, where it funds the bonds of house calls.
+    pub fn draw_pot(ctx: Context<DrawPot>) -> Result<()> {
+        let pot = ctx.accounts.pot.to_account_info();
+        let amount = pot.lamports().saturating_sub(Rent::get()?.minimum_balance(pot.data_len()));
+        move_lamports(&pot, &ctx.accounts.vault.to_account_info(), amount)
+    }
 
     /// Seal the call. Runs on the TEE rollup: makes the call account private with no
     /// readers at all, checks the fields against the hash stored on Solana and the
@@ -250,6 +274,8 @@ pub mod sealed_call {
         require!(Clock::get()?.unix_timestamp < market.bell_ts, SealedCallError::PastBell);
         let min = min_target_bps(&ctx.accounts.volbook, coin, market.horizon_secs);
         require!(target_bps >= min, SealedCallError::TargetTooSmall);
+
+        blur(&salt, call.id);
 
         let call_key = call.key();
         let caller = call.caller;
@@ -334,11 +360,11 @@ pub mod sealed_call {
         let owner = ctx.accounts.owner.key();
         require_keys_neq!(owner, market.caller, SealedCallError::CallerCannotBack);
 
-        // Followers can only tail up to the caller's own bond. Together with the bond going to
-        // tailers on a miss, this means a caller can't profit by fading their own call.
+        // Followers can tail up to half the caller's bond. A miss costs the caller half the bond
+        // for good, so fading your own call from another wallet can never pay.
         if side == TAIL {
             let followers = tail_followers(market).checked_add(amount).ok_or(SealedCallError::Overflow)?;
-            require!(followers <= market.bond, SealedCallError::TailRoomFull);
+            require!(followers <= market.bond / 2, SealedCallError::TailRoomFull);
         }
 
         let vault = ctx.accounts.vault.to_account_info();
@@ -369,6 +395,8 @@ pub mod sealed_call {
         let now = clock.unix_timestamp;
         let market = &mut ctx.accounts.market;
         let call = &mut ctx.accounts.call;
+        if market.status == status::SETTLED { return Ok(()); }
+        if call.sealed { blur(&call.salt, clock.slot); }
         market.ticks = market.ticks.saturating_add(1);
         if market.last_tick_ts > 0 {
             let gap = (now - market.last_tick_ts).max(0) as u32;
@@ -450,6 +478,11 @@ pub mod sealed_call {
             if market.outcome == outcome::HIT && !market.refund {
                 market.caller_cut = market.fade_pool * CALLER_CUT_PCT / 100;
             }
+            if market.outcome == outcome::EXPIRED && !market.refund {
+                let penalty = penalty_of(market.bond);
+                move_lamports(&market.to_account_info(), &ctx.accounts.pot.to_account_info(), penalty)?;
+                ctx.accounts.pot.total = ctx.accounts.pot.total.saturating_add(penalty);
+            }
             market.status = status::SETTLED;
             market.settled_ts = now;
             emit!(CallSettled {
@@ -497,7 +530,7 @@ pub mod sealed_call {
         let mut total: u64 = 0;
         for p in market.positions.iter_mut().filter(|p| p.owner == owner && !p.claimed) {
             p.claimed = true;
-            total = total.checked_add(pools.payout(p.side, p.amount, p.owner == caller)?).ok_or(SealedCallError::Overflow)?;
+            total = total.checked_add(pools.payout(p.side, p.amount)?).ok_or(SealedCallError::Overflow)?;
         }
         if owner == caller && !market.cut_paid && cut > 0 && !refund {
             market.cut_paid = true;
@@ -533,6 +566,13 @@ pub mod sealed_call {
         )
         .commit_and_undelegate(&[ctx.accounts.vault.to_account_info()])
         .build_and_invoke()?;
+        Ok(())
+    }
+
+    /// Set the minimum-target multiplier (tenths). Calls already sealed keep their target.
+    pub fn tune(ctx: Context<Tune>, m_x10: u16) -> Result<()> {
+        require!(m_x10 >= 5 && m_x10 <= 30, SealedCallError::BadTiming);
+        ctx.accounts.volbook.m_x10 = m_x10;
         Ok(())
     }
 
@@ -596,6 +636,18 @@ pub fn commitment_of(coin: u8, side: u8, target_bps: u32, salt: &[u8; 32]) -> [u
     hashv(&[b"sealed-call:v1".as_slice(), &[coin], &[side], &target_bps.to_le_bytes(), salt.as_slice()]).to_bytes()
 }
 
+/// Compute units are public even when an account is private, and they differ by a few units
+/// depending on the side and the price. Burn an amount only the holder of the salt can predict,
+/// far larger than that difference, so the total says nothing about the call.
+fn blur(salt: &[u8; 32], nonce: u64) {
+    let h = hashv(&[b"blur".as_slice(), salt.as_slice(), &nonce.to_le_bytes()]).to_bytes();
+    let mut x = nonce;
+    for _ in 0..(u16::from_le_bytes([h[0], h[1]]) & 0x3ff) {
+        x = core::hint::black_box(x.rotate_left(5) ^ 0x9e37);
+    }
+    core::hint::black_box(x);
+}
+
 fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()> {
     if amount == 0 { return Ok(()); }
     **from.try_borrow_mut_lamports()? = from.lamports().checked_sub(amount).ok_or(SealedCallError::InsufficientFunds)?;
@@ -606,20 +658,21 @@ fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()
 /// Everything staked on Tail apart from the caller's bond.
 fn tail_followers(m: &Market) -> u64 { m.tail_pool.saturating_sub(m.bond) }
 
+/// What a miss costs the caller for good: half the bond, paid into the house pot.
+pub fn penalty_of(bond: u64) -> u64 { bond / 2 }
+
 /// The money rules, in one place.
 /// Hit: Tail (bond included) splits the Fade pool, after the caller's cut.
-/// Miss: Fade splits the followers' Tail stakes; the caller's bond goes to those followers.
-/// Miss with no followers: Fade splits the bond.
+/// Miss: Fade splits the followers' Tail stakes and half the bond. The other half is the penalty.
 pub struct Pools { pub hit: bool, pub refund: bool, pub bond: u64, pub tail_followers: u64, pub fade: u64, pub cut: u64 }
 impl Pools {
-    pub fn payout(&self, side: u8, amount: u64, is_bond: bool) -> Result<u64> {
+    pub fn payout(&self, side: u8, amount: u64) -> Result<u64> {
         let share = |pot: u64, of: u64| -> u64 { if of == 0 { 0 } else { (amount as u128 * pot as u128 / of as u128) as u64 } };
         if self.refund { return Ok(amount); }
         let paid = match (self.hit, side == TAIL) {
             (true, true) => amount.checked_add(share(self.fade - self.cut, self.bond + self.tail_followers)),
-            (true, false) => Some(0),
-            (false, true) => Some(if is_bond { 0 } else { share(self.bond, self.tail_followers) }),
-            (false, false) => amount.checked_add(share(if self.tail_followers > 0 { self.tail_followers } else { self.bond }, self.fade)),
+            (true, false) | (false, true) => Some(0),
+            (false, false) => amount.checked_add(share(self.tail_followers + self.bond - penalty_of(self.bond), self.fade)),
         };
         Ok(paid.ok_or(SealedCallError::Overflow)?)
     }
@@ -690,6 +743,7 @@ fn tick_template(market: &Pubkey, call: &Pubkey) -> ([SchedMeta; TICK_METAS], Ve
             SchedMeta::writable(EPHEMERAL_VAULT_ID.to_bytes()),
             SchedMeta::readonly(MAGIC_PROGRAM_ID.to_bytes()),
             SchedMeta::readonly(INSTRUCTIONS_ID.to_bytes()),
+            SchedMeta::writable(Pubkey::find_program_address(&[POT_SEED], &crate::ID).0.to_bytes()),
         ],
         anchor_lang::InstructionData::data(&crate::instruction::Tick {}),
     )
@@ -803,6 +857,15 @@ pub struct Market {
 #[derive(InitSpace)]
 pub struct Vault {
     pub owner: Pubkey,
+    pub bump: u8,
+}
+
+/// Collects half the bond of every missed call.
+#[account]
+#[derive(InitSpace)]
+pub struct Pot {
+    pub admin: Pubkey,
+    pub total: u64,
     pub bump: u8,
 }
 
@@ -975,6 +1038,35 @@ pub struct Tick<'info> {
     /// CHECK: instructions sysvar, read to verify the Hydra crank caller
     #[account(address = INSTRUCTIONS_ID)]
     pub instructions_sysvar: UncheckedAccount<'info>,
+    #[account(mut, seeds = [POT_SEED], bump = pot.bump)]
+    pub pot: Account<'info, Pot>,
+}
+
+#[derive(Accounts)]
+pub struct InitPot<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(init, payer = admin, space = 8 + Pot::INIT_SPACE, seeds = [POT_SEED], bump)]
+    pub pot: Account<'info, Pot>,
+    pub system_program: Program<'info, System>,
+}
+
+#[delegate]
+#[derive(Accounts)]
+pub struct DelegatePot<'info> {
+    pub admin: Signer<'info>,
+    /// CHECK: the pot PDA
+    #[account(mut, del, seeds = [POT_SEED], bump)]
+    pub pot: UncheckedAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct DrawPot<'info> {
+    pub admin: Signer<'info>,
+    #[account(mut, seeds = [POT_SEED], bump = pot.bump, has_one = admin)]
+    pub pot: Account<'info, Pot>,
+    #[account(mut, seeds = [VAULT_SEED, admin.key().as_ref()], bump = vault.bump, constraint = vault.owner == admin.key())]
+    pub vault: Account<'info, Vault>,
 }
 
 #[derive(Accounts)]
@@ -1011,6 +1103,13 @@ pub struct CashOut<'info> {
     pub owner: Signer<'info>,
     #[account(mut, seeds = [VAULT_SEED, owner.key().as_ref()], bump = vault.bump, has_one = owner)]
     pub vault: Account<'info, Vault>,
+}
+
+#[derive(Accounts)]
+pub struct Tune<'info> {
+    pub admin: Signer<'info>,
+    #[account(mut, seeds = [VOLBOOK_SEED], bump = volbook.bump, has_one = admin)]
+    pub volbook: Account<'info, VolBook>,
 }
 
 #[derive(Accounts)]
@@ -1110,7 +1209,7 @@ pub enum SealedCallError {
     NotAdmin,
     #[msg("The clock hasn't been started for this call")]
     NoCrank,
-    #[msg("No Tail room left: followers can only tail up to the caller's bond")]
+    #[msg("No Tail room left: followers can tail up to half the caller's bond")]
     TailRoomFull,
     #[msg("This market can still settle on its own")]
     NotStalled,
@@ -1131,46 +1230,48 @@ mod tests {
     }
     #[test]
     fn hit_pays_tail_and_the_caller() {
-        let p = pools(true, 1_000_000_000, 1_000_000_000, 2_000_000_000);
-        assert_eq!(p.payout(TAIL, 1_000_000_000, true).unwrap(), 1_900_000_000);
-        assert_eq!(p.payout(TAIL, 1_000_000_000, false).unwrap(), 1_900_000_000);
-        assert_eq!(p.payout(FADE, 2_000_000_000, false).unwrap(), 0);
+        let p = pools(true, 2_000_000_000, 1_000_000_000, 3_000_000_000);
+        assert_eq!(p.payout(TAIL, 2_000_000_000).unwrap(), 3_800_000_000);
+        assert_eq!(p.payout(TAIL, 1_000_000_000).unwrap(), 1_900_000_000);
+        assert_eq!(p.payout(FADE, 3_000_000_000).unwrap(), 0);
     }
     #[test]
-    fn miss_pays_fade_and_the_bond_goes_to_tailers() {
-        let p = pools(false, 100, 80, 50);
-        assert_eq!(p.payout(TAIL, 100, true).unwrap(), 0);
-        assert_eq!(p.payout(TAIL, 80, false).unwrap(), 100);
-        assert_eq!(p.payout(FADE, 50, false).unwrap(), 130);
-        assert_eq!(pools(false, 100, 0, 50).payout(FADE, 50, false).unwrap(), 150);
+    fn miss_pays_fade_and_costs_the_caller_half_the_bond() {
+        let p = pools(false, 100, 40, 50);
+        assert_eq!(p.payout(TAIL, 100).unwrap(), 0);
+        assert_eq!(p.payout(TAIL, 40).unwrap(), 0);
+        assert_eq!(p.payout(FADE, 50).unwrap(), 140);
+        assert_eq!(pools(false, 100, 0, 50).payout(FADE, 50).unwrap(), 100);
+    }
+    fn rng(mut x: u64) -> impl FnMut(u64) -> u64 {
+        move |m| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) % m }
     }
     #[test]
     fn never_pays_out_more_than_the_pools() {
-        let mut x = 7u64;
-        let mut rnd = |m: u64| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) % m + 1 };
-        for i in 0..20_000 {
-            let (bond, t1, t2, f1, f2) = (rnd(1_000_000), rnd(1_000_000), rnd(1_000_000), rnd(1_000_000), rnd(1_000_000));
+        let mut rnd = rng(7);
+        for i in 0..50_000 {
+            let bond = rnd(1_000_000) + 1;
+            let (t1, t2, f1, f2) = (rnd(bond / 4 + 1), rnd(bond / 4 + 1), rnd(1_000_000) + 1, rnd(1_000_000));
             let p = pools(i % 2 == 0, bond, t1 + t2, f1 + f2);
-            let out = p.payout(TAIL, bond, true).unwrap() + p.payout(TAIL, t1, false).unwrap() + p.payout(TAIL, t2, false).unwrap()
-                + p.payout(FADE, f1, false).unwrap() + p.payout(FADE, f2, false).unwrap() + p.cut;
-            assert!(out <= bond + t1 + t2 + f1 + f2);
+            let out: u64 = [(TAIL, bond), (TAIL, t1), (TAIL, t2), (FADE, f1), (FADE, f2)].iter().map(|(s, a)| p.payout(*s, *a).unwrap()).sum();
+            let leaves = if p.hit { p.cut } else { penalty_of(bond) };
+            let held = bond + t1 + t2 + f1 + f2;
+            assert!(out + leaves <= held && out + leaves + 5 >= held, "conserved up to rounding");
         }
     }
-    /// A caller who knows the call will miss, and plays Tail and Fade from other wallets too,
+    /// A caller who knows the call will miss, and also plays Tail and Fade from other wallets,
     /// never ends up ahead, for any mix of stakes the program accepts.
     #[test]
     fn a_caller_cannot_profit_from_a_deliberate_miss() {
-        let mut x = 99u64;
-        let mut rnd = |m: u64| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) % m };
+        let mut rnd = rng(99);
         for _ in 0..50_000 {
             let bond = rnd(1_000_000) + 1;
-            let tail = rnd(bond + 1); // the program rejects more than this
+            let tail = rnd(bond / 2 + 1); // the program rejects more than this
             let own_tail = rnd(tail + 1);
             let (own_fade, others_fade) = (rnd(1_000_000) + 1, rnd(1_000_000));
             let p = pools(false, bond, tail, own_fade + others_fade);
-            let spent = bond + own_tail + own_fade;
-            let back = p.payout(TAIL, own_tail, false).unwrap() + p.payout(FADE, own_fade, false).unwrap();
-            assert!(back <= spent, "bond {bond} tail {tail} own {own_tail}/{own_fade} others {others_fade}");
+            let back = p.payout(TAIL, own_tail).unwrap() + p.payout(FADE, own_fade).unwrap();
+            assert!(back <= bond + own_tail + own_fade, "bond {bond} tail {tail} own {own_tail}/{own_fade} others {others_fade}");
         }
     }
     #[test]

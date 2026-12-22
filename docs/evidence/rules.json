@@ -1,8 +1,8 @@
 {
-  "at": "2026-12-21T23:38:07.356Z",
-  "market": "9jzDmc1ggewhzMtmaEk3yB2KUfzy81VaK1YmgD8a2EHb",
-  "attempts": 12,
-  "rejected": 12,
+  "at": "2026-12-22T00:10:42.560Z",
+  "market": "9amxnoeJFifgh8RyowNwmj5ryB1sFwboCiVk7pNvNQgW",
+  "attempts": 13,
+  "rejected": 13,
   "results": [
     {
       "attempt": "back a call before it is sealed",
@@ -35,7 +35,7 @@
       "reason": "error 4"
     },
     {
-      "attempt": "tail more than the caller's bond",
+      "attempt": "tail more than half the caller's bond",
       "rejected": true,
       "reason": "TailRoomFull"
     },
@@ -53,6 +53,11 @@
       "attempt": "force a refund while the market is live",
       "rejected": true,
       "reason": "NotStalled"
+    },
+    {
+      "attempt": "take the house pot",
+      "rejected": true,
+      "reason": "error 2001"
     },
     {
       "attempt": "claim before settlement",
