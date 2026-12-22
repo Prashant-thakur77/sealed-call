@@ -142,13 +142,14 @@ export function Table({ address, headline, onNext }: { address: string; headline
             </div>
             <div className="sides">
               <button className="tail" disabled={!!busy || full} onClick={() => play(TAIL, tailAdd)}>
-                <strong>Tail it</strong><span>{full ? "The Tail side is full" : `${tailAdd < add ? `Last ${sol(tailAdd)} of room: ` : ""}${sol(tailHit)} back if it hits, ${gain(tailHit, tailAdd)}`}</span>
+                <strong>Tail it</strong><span>{full ? "The Tail side is full" : `${tailAdd < add ? `Last ${sol(tailAdd)} of room: ` : ""}${m.fadePool > 0n ? `${sol(tailHit)} back if it hits, ${gain(tailHit, tailAdd)}` : "Pays more as people fade"}`}</span>
               </button>
               <button className="fade" disabled={!!busy} onClick={() => play(FADE, add)}>
                 <strong>Fade it</strong><span>{sol(fadeWin)} back if it misses, {gain(fadeWin, add)}</span>
               </button>
             </div>
             {status}
+            <p className="hint">These amounts move until the bell, as people join.</p>
             {prizeOf(m.bond, tails + tailAdd) > 0n && <p className="hint">If it misses, a draw gives one person who tailed their stake back.</p>}
             {!s.vaultOnRollup && !busy && <p className="hint">First tap makes a throwaway wallet with free devnet SOL. No extension, about 10 seconds.</p>}
           </>

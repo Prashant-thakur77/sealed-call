@@ -34,7 +34,7 @@ This covers the ticks that watch a call, which is where the leak was. The transa
 
 The smallest target allowed is a multiple of a coin's one-minute volatility, scaled to the length of the round. We first set the multiple to 0.7 from a replay: over 24 hours of one-second Binance closes, a random call at that size was touched 47.9% of the time for SOL, 45.4% for BTC and 43.7% for ETH. At twice the volatility it was about 10%.
 
-Live rounds were harder. With the bots on the smallest target, only 11 of 41 calls hit, so fading every bot was the winning move. The devnet feed and a check once a second both miss some touches that a replay sees. We lowered the multiple to 0.5 with the program's `tune` instruction; the same replay gives 55.4%, 49.6% and 49.1% there. Since the change, 12 of 20 have hit. Calls from before and after are all still on the site.
+Live rounds were harder. With the bots on the smallest target, only 11 of 41 calls hit, so fading every bot was the winning move. The devnet feed and a check once a second both miss some touches that a replay sees. We lowered the multiple to 0.5 with the program's `tune` instruction; the same replay gives 55.4%, 49.6% and 49.1% there. Since the change, 17 of 36 have hit. Calls from before and after are all still on the site.
 
 ## What went wrong on the way
 

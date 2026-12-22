@@ -52,7 +52,7 @@ export function Home() {
           <div>
             <h2>Why seal it?</h2>
             <p>Follow a crypto caller and you buy after they did. By the time the post goes up, you are the one they sell to. In a study of about 36,000 influencer tweets, the tokens they pushed were up 1.83% after a day and down 19% after three months.<sup><Out href="https://www.library.hbs.edu/working-knowledge/when-celebrity-crypto-influencers-rake-in-cash-investors-lose-big">source</Out></sup></p>
-            <p>Here the caller locks the coin, the side and the target first, puts their own money on it, and can't edit, delete or cancel. You bet on whether they're right. Everyone gets the same price, at the same second.</p>
+            <p>Here the caller locks the coin, the side and the target first, puts their own money on it, and can't edit, delete or cancel. You bet on whether they're right. Everyone gets the same price.</p>
             <p><Link to="/replay">Watch a recorded round</Link></p>
           </div>
           <ol className="steps">
@@ -172,7 +172,7 @@ export function Seal() {
           <fieldset disabled={busy}>
             <legend><label htmlFor="target">By at least {pct(target)}</label></legend>
             <input id="target" type="range" min="1" max="4" step="0.1" value={mult} onChange={(e) => setMult(Number(e.target.value))} />
-            <p className="hint">Smallest allowed is {pct(min)}, set by how much {COINS[coin].symbol} moves on its own.</p>
+            <p className="hint">The smallest you can pick now is {pct(min + 1)}, set by how much {COINS[coin].symbol} moves on its own.</p>
           </fieldset>
           <fieldset disabled={busy}>
             <legend>Time</legend>
@@ -213,7 +213,7 @@ function Bets() {
   return (
     <section className="band pale"><h2>Your bets</h2>
       {!ids.length ? <p>You haven't bet on a call yet. <Link to="/">See the open one</Link></p> : <>
-        {done.length > 0 && <p>{done.filter((r) => r.net > 0n).length} won of {done.length}, {net < 0n ? "down" : "up"} {sol(net < 0n ? -net : net)} SOL.</p>}
+        {done.length > 0 && <p>{done.filter((r) => r.net > 0n).length} won of {done.length}, {net === 0n ? "even so far." : `${net < 0n ? "down" : "up"} ${sol(net < 0n ? -net : net)} SOL.`}</p>}
         <div className="rows">{rows.map(({ m, mine, put, net: n }) => (
           <Link key={m.address.toBase58()} to={`/call/${m.address.toBase58()}`} className="row">
             <span className={`dot s${m.status} o${m.status < 3 ? 0 : n > 0n ? 1 : n < 0n ? 2 : 3}`} aria-hidden="true" />
@@ -249,7 +249,7 @@ export function Proof() {
   const probes = attack.results.length, leaked = attack.results.filter((r: { leaked: boolean }) => r.leaked).length;
   return (
     <>
-      <section className="band blue"><div className="profile"><div><h1>Don't trust it. Check it.</h1><p>Everything here runs from your browser against public devnet endpoints, or comes from a script in the repo you can run again.</p></div>
+      <section className="band blue"><div className="profile"><div><h1>Don't trust it. Check it.</h1><p>Everything here runs from your browser against public devnet endpoints, or comes from a script and its saved run in the repo.</p></div>
         <dl className="figures"><div><dt>Attempts to read a sealed call</dt><dd>{probes}</dd></div><div><dt>That learned anything</dt><dd>{leaked}</dd></div><div><dt>Rule-breaking moves refused</dt><dd>{rules.rejected} of {rules.attempts}</dd></div></dl></div></section>
       <section className="band white"><div className="split"><div>
         <h2>Check the receipts yourself</h2>
@@ -266,7 +266,7 @@ export function Proof() {
         </tbody></table>
         <h2 className="gap">A leak we found and closed</h2>
         <p>Rollup transactions show how much compute they used, and one side of the price check cost slightly more. We added random noise, then found a way round it that told up from down {whole(leaky)} of the time over {leakyCalls} calls.</p>
-        <p>So the check now does the same work for every call. On the live program, {cases} different sealed calls use {differentTotals === 1 ? "exactly the same compute" : `${differentTotals} amounts of compute`}. The same attack on {fixedCalls} newer calls gets {whole(fixed)}, and {whole(chance)} on shuffled answers.</p>
+        <p>So the check now does the same work for every call. We ran the live program's code on {cases} different sealed calls with the noise held still, and they use {differentTotals === 1 ? "exactly the same compute" : `${differentTotals} amounts of compute`}. The same attack on {fixedCalls} newer calls gets {whole(fixed)}, and {whole(chance)} on shuffled answers.</p>
         <h2 className="gap">What this can't promise</h2>
         <ul className="plain">
           <li>The caller remembers what they sealed. They can tell people.</li>
