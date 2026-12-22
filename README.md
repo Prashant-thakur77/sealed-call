@@ -18,7 +18,7 @@ The call sits in a MagicBlock private rollup, where even the caller can't read i
 
 1. Open [the site](https://sealedcall.prashantthakur.dev). If nothing is on the table, a house bot seals a call within about a minute.
 2. Tap Tail it or Fade it. The first tap makes a throwaway wallet with free devnet SOL, so there is no extension to install.
-3. Press "Try to read the sealed call" while you wait, then watch it open.
+3. Press "Try to read the sealed call" while you wait. After the bell, try to crack it, then watch it open.
 
 You can also [seal your own call](https://sealedcall.prashantthakur.dev/seal). It takes one Solana transaction.
 
@@ -41,6 +41,18 @@ On a hit, the caller and the tailers split the Fade pool, after a 10% cut for th
 The other half pays for a second chance. MagicBlock's VRF draws one of the people who tailed, weighted by stake, and gives them their stake back, up to a quarter of the bond. The rest goes to a house pot that funds future calls. Nobody gets more back than they put in, so a miss never pays a tailer more than a hit.
 
 Followers can tail at most half of the caller's bond, and the second chance never costs more than the Tail room left. With those limits, a caller who fades their own call from a second wallet never comes out ahead, even if that wallet also wins the draw.
+
+## Cracking the envelope
+
+After the bell there is a second, free game: work out which call is inside before it opens.
+
+The envelope opens the second its target is touched. So if BTC climbs past the line where a "BTC up" call would have hit, and the envelope stays shut, it can't be "BTC up". The site crosses it out. Six suspects, sixty seconds, and a right answer is worth more the earlier you give it.
+
+It only works because the seal is real and nobody can stop the clock. It uses nothing but public prices, and it starts after betting has closed.
+
+Points, ranks and a book of ten stamps live in your browser. The three house callers also talk back. Their lines are picked from the call's address, so they give nothing away.
+
+![Three suspects crossed out while the envelope is still sealed](docs/crack.png)
 
 ## What MagicBlock does here
 
