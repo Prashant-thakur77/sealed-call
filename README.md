@@ -6,6 +6,8 @@ Bet on the caller, before anyone can see the call.
 
 Someone locks a crypto call (coin, direction, target) in an envelope and puts their own money on it. Everyone else has a minute to decide one thing: do I trust this person? Then the envelope opens by itself and pays whoever was right.
 
+The call sits in a MagicBlock private rollup, where even the caller can't read it. Solana holds the money and a hash.
+
 ![An envelope on the live site runs out its clock, opens and pays the people who faded it](docs/open.gif)
 
 | Play it | Check it | On chain |
@@ -36,9 +38,9 @@ Here nobody can front-run the call or copy it, because nobody can see it. All th
 
 On a hit, the caller and the tailers split the Fade pool, after a 10% cut for the caller. On a miss, the faders split the followers' Tail stakes and half the bond.
 
-The other half pays for a second chance. MagicBlock's VRF draws one of the people who tailed, weighted by stake, and hands them up to a quarter of the bond. The rest goes to a house pot that funds future calls.
+The other half pays for a second chance. MagicBlock's VRF draws one of the people who tailed, weighted by stake, and gives them their stake back, up to a quarter of the bond. The rest goes to a house pot that funds future calls. Nobody gets more back than they put in, so a miss never pays a tailer more than a hit.
 
-Followers can tail at most half of the caller's bond, and the prize never exceeds the Tail room left. With those limits, a caller who fades their own call from a second wallet never comes out ahead, even if that wallet also wins the draw.
+Followers can tail at most half of the caller's bond, and the second chance never costs more than the Tail room left. With those limits, a caller who fades their own call from a second wallet never comes out ahead, even if that wallet also wins the draw.
 
 ## What MagicBlock does here
 
@@ -46,7 +48,7 @@ Followers can tail at most half of the caller's bond, and the prize never exceed
 |---|---|---|
 | Private Ephemeral Rollup | Holds the call in an account with no readers, so not even the caller can fetch it | [`seal`](programs/sealed-call/src/lib.rs) |
 | Encrypted post-delegation actions | One Solana transaction creates the call, delegates it, seals it and starts its clock. The fields are encrypted in the browser to the enclave's key | [`seal_and_delegate`](programs/sealed-call/src/lib.rs), [`encryptTo`](client/index.ts) |
-| Hydra crank | One tick a second: lock the price, watch the target, open, settle. It has no cancel authority | [`start_crank`, `tick`](programs/sealed-call/src/lib.rs) |
+| Hydra crank | One tick a second: write down all three prices at the bell, watch the target, open, settle. It has no cancel authority | [`start_crank`, `tick`](programs/sealed-call/src/lib.rs) |
 | VRF on the rollup | After a miss, draws who gets the second chance. Nobody can pick the winner, and the randomness is kept so anyone can redo the draw | [`ask_draw`, `finish_draw`](programs/sealed-call/src/lib.rs) |
 | Pyth Lazer feeds on the rollup | SOL, BTC and ETH prices, and the volatility that sets the smallest target allowed | [`vol_tick`](programs/sealed-call/src/lib.rs) |
 | Gasless rollup transactions | Bets confirm in well under a second and cost the player nothing | [`back`](programs/sealed-call/src/lib.rs) |
@@ -62,17 +64,17 @@ On plain Solana the call would be public the moment it was written. With an ordi
 |---|---|---|
 | Can anyone read a sealed call? | 26 probes, 0 learned anything | `npm run attack` |
 | Can anyone break the rules? | 16 of 16 attempts refused | `npm run rules` |
-| Does each opened call match its hash? | 94 of 94 settled calls | `npm run verify` |
-| Does everyone get the same price? | 295 stakes, every price locked in the second of the bell | `npm run verify` |
-| Does the clock skip? | 11,196 checks, longest gap 2 seconds | `npm run verify` |
+| Does each opened call match its hash? | 155 of 155 settled calls | `npm run verify` |
+| Does everyone get the same price? | 498 stakes, every price locked within 1 second of the bell | `npm run verify` |
+| Does the clock skip? | 18,464 checks, longest gap 2 seconds | `npm run verify` |
 | How long does sealing take? | 1.8 seconds from sending to sealed with the clock running | [`onetx.json`](docs/evidence/onetx.json) |
 | Does the compute give the call away? | 150 different calls, 1 compute total | `npm run constant` |
-| How long does the draw take? | 712 ms from asking to confirmed | `npm run smoke -- --miss` |
+| How long does the draw take? | 672 ms from asking to confirmed | `npm run smoke -- --miss` |
 | Can self-fading pay? | Never, in 50,000 random rounds | `npm run test:program` |
 
 We also found a leak in our own design. Transactions on the rollup are public, and so is the compute they use. Asking "is the price above the target" cost a few units more than "is it below". Our first fix burned a random amount on every tick, and it looked fine until we noticed the noise came in steps of 14. Cancelling the steps told up from down with 96% accuracy over 66 calls.
 
-So we rewrote the check. It now runs the same instructions whatever the coin, side, target and price, and the noise moves one unit at a time. Run on the live program, 150 different sealed calls cost exactly the same compute. The same attack on 34 new calls gets 71%, where shuffled labels get 74%. [docs/EVAL.md](docs/EVAL.md) says what that does and doesn't show.
+So we rewrote the check. It now runs the same instructions whatever the coin, side, target and price, and the noise moves one unit at a time. Run on the live program, 150 different sealed calls cost exactly the same compute. The same attack on 82 new calls gets 64%, where shuffled labels get 65%. [docs/EVAL.md](docs/EVAL.md) says what that does and doesn't show.
 
 Every figure on this page comes from a saved run in [docs/evidence](docs/evidence), and [docs/CLAIMS.md](docs/CLAIMS.md) says which one.
 

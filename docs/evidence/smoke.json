@@ -1,33 +1,33 @@
 {
-  "at": "2026-12-22T01:59:18.456Z",
-  "market": "EVCZjfrxTHguMhhFhrC22432eBZ4m9Y6M45ESTVr7Hba",
-  "call": "CBSPF5swXwBY2UQBrTKaELdXXLL9ANpEbehh8C4Syofz",
+  "at": "2026-12-22T02:58:30.981Z",
+  "market": "9X4S4nnEgGhar12LyqNzccvWbVZKqFx86aU57wbttbQA",
+  "call": "86Dq7FDmz58oQdS7o6ov3CUPHU87xL3smbbGFM3wpZEk",
   "denial": {
     "anon": "null",
     "stranger": "null",
     "caller": "null"
   },
   "sigs": {
-    "vault_caller": "1EVP1n1dx2gWHBYk8Cwrv6JasoUakgdoGtMfPDwTDudzHaSN2yFqDizeGuwNBdBayruYEFV9JMTdKUnoVuH52pV",
-    "vault_tailer": "3zyMFi3pTCV27FFnGMrTEP2W4GPNLZoxCgamjkxersDPNa3MKMm5wykKc8nDD9o9956nnEtXHoyCERLPFeWndZSA",
-    "vault_fader": "4pch4ATyAcU2AfhhoSar3pm8xtTKkVMzmK7NDv6QTTxwxHcqDwjazAp9mPWbqjnmji4rmjeTnx1zvzJu9YybMnjs",
-    "create": "55dbaRrfTMssEfG3a6F4MKEQ2nxUrk5EEU6xJ8RRevT98rMFiWQ5CU7Pdd7rmTkY6DD1BopfyN6Vteiwje4yhMs1",
-    "tail": "Sa6ejnoiNqzrxe7brwjGMm8PSYoyPpAMJjtE2wepqMmVv4h7VTTSTrU8MuV1PacqRdHdsX5kAm1Y9cgs5B6M3cV",
-    "fade": "4vdGsaUw3x6tqaesXSBioK3V4ZwRyXiGxB7QKBZDYrvVLpQ1JnXt1dZoQjyaYMZPGBkjfPCzQETE7FR1BbHhn3Wf",
-    "claim_caller": "4tgiiXvYPMrerXCuURurn7PKxZuKq8Smr7CvnmtHxf9vwShss8qrfqnkvvq8Si67WcTfDmZ9CYJ5knqP3dm3Eyiu",
-    "claim_tailer": "5Jz5SkgJb2LtUZBXjntcy8oF56hfPLFseau9MLBCpskhnLxKQPwUMCjGUyt3SLjMqdH4FZRnUfURN9URFVCJB7S6",
-    "claim_fader": "3wZhJDxd5rsV6uhE8dS4vMSkTN9coUzYTWnq6Abk5zJ7rkuLtYNd7BiyQvdUuAia2ChNUdU5z1QiGP2Q6yF94fih",
-    "askDraw": "46DoBXd7hpzsiZLmrH3sQ7uzjnYWaWpzjoKrm9TtFA36XXjKbcwRZTTB2WbwncaSzin2VVUsEWyyygExwZgB7qLF",
-    "claimSecondChance": "52qeUT3nM1jKrGXKayttByjsgteq7uKhaMLHG49KxvQe2b5Wgx9mVU5efCgQbHy7FdsetGzCw7CwavFMTUSt7DXF",
-    "record": "5sU5ZdcTV9XwBwS8Nqi2tBRgsEd4rpUagkwmdi28gHLRiT9F2R5RH1zACi8ejQwVJqhGLy626ALri7Q53fh7CeFH",
-    "cashOut": "3anc7XAiWRqDFqauzHLPZKtjfcpXbLc8z2iVco2Gs8uMbgn4yXB7gDzJDbkdf9qkAjYia8TxZsiY37BYzuL6ceRv",
-    "withdraw": "2ShSMhTYbneYxuHn4kcfuCr5UmJUZyxuzfUe9yGFdPdHHtC5Wiajrwk1PcMdABLmd4gNeCXi34q8afnmn9dsJkrS"
+    "vault_caller": "3U2UeRvqF3LAxQ9W316KA4Vmp9Z9UkVGoAuXR9szEnaehNTgEvG4zXcudXiWYV8rcQ9pYF1vtQA7bZ8FpUmoMbse",
+    "vault_tailer": "njUUhYJKqToQvKkbhfRwgTXoMAiRa4ohkJcgJUSP4vyQPiRctWkipqwVV18An6yo3dpdiitn1vbSS4w4veuGD9P",
+    "vault_fader": "4SaMepSvK6Kk5STLEk32Au3yeaiLChN3oiFum76NLd1KERTGPxt9fRbtxSUiQq1X3ddFeasTdVRWeto2eQ74m3S3",
+    "create": "4owubfxu8JBkt5Hvy6XZC25pHonSUWstVKN9aAD3F3oodduzg3CXSn1t9TSP69J5FDujv7H56MuQE4BQTRVgt25P",
+    "tail": "3HVkHdFR3FFygW3pbRHm7Y3xYxPJHJYzcVPfUHCGKKLUsggiZ9CcT5h7gVVfvKNJmaNQzEYXRDu3MHHitEye9YwS",
+    "fade": "2jurdtxzKVD75moQLN4PfkNAb45wAZsbK5dEZ7QrxVnUJF6eVzhE43b9u5ZmVhHRtqr7XvPPCF2YFLLRvX9q3BUz",
+    "claim_caller": "49oXvWuTsqdvfDrmHYo9c4NhiVCS3mggcpqjcqifKSZXupMzvHuTfb9T7UuvUUoaAkunsc8PJwete9aRrTzigKnD",
+    "claim_tailer": "3mt54C5Q6d8iT1GVn1KNMUkK5jwHH38cmq9oBsH7XbR4Noy59dVEWiLMRyNJF7eV2xTDzdX9YfVMugocDb7Eo93o",
+    "claim_fader": "31UuijcKY1LUePLZEZrjhAei6u5xkgPj2aAqZay85p91ExzZRUzbUzw6eb4rTiiyrmu3E2kaVESZJggPFjC2gCT9",
+    "askDraw": "2gcSeitGaqfJFhwkzQqHcnpWp89AzNe5r38tBGTuf9pD7SA1B5bpW7vSgjAkwKS3ypEe7tDpGSjbwxHkQSwTKC7s",
+    "claimSecondChance": "U53pXm22TEXgSCKXWTibmXbHq6pRXELpwPWG5DWGUQHgUxhCAKMyX6PxLqcCnj813SJX9cRBczLYwJbk6Q1bBmz",
+    "record": "2u97iPH41rAqbtqKv37ZPD3scHvQVAtCpvBoYdUADuthiC7cUHC2woDbvMj5CmBaXfVE14UugGP4sG3jC3FWycfn",
+    "cashOut": "2B9xfpgRbeji5fRv5iwtDAkyVn6KxZAxU7MRwZqdV6QgJiwUh9esLH91pM65jrL3Dn7Eo5dyQW12cWHBGNfZ376w",
+    "withdraw": "5pHUNLVcJhGfzDve37QHjXbNbg1QVhPkModni9Hm5XrGXS99QPVoXSGibf9Hz6HQXKRVY5m3WFqunsyiormrdEto"
   },
   "outcome": "Expired",
   "receiptsOk": true,
   "secondChance": {
-    "msToDrawn": 712,
-    "winner": "FNDHRTZw5GF62AbEMzYLdZByDpWwCQ4wCENb8LjCXxv5",
+    "msToDrawn": 672,
+    "winner": "9Bo5FQLijhUqDsHtYomoocTyV95xPobGkp6CpwxYPboY",
     "matchesRandomness": true,
     "paid": 10000000
   }

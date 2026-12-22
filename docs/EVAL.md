@@ -14,7 +14,7 @@ Two controls show that the test can fail. The hostile program does read an ordin
 
 ## Checking settled calls
 
-`npm run verify` reads every settled call under the current rules, rebuilds its hash from the opened fields, and compares it with the one written to Solana before betting opened. On the saved run that was 94 calls: 28 hits and 66 misses, all matching. A reveal we tampered with was rejected. All 295 stakes used a price locked in the same second as the bell. The clock made 11,196 checks, and the longest gap between two was 2 seconds. It also redid 6 second-chance draws from their stored randomness and got the same winner each time.
+`npm run verify` reads every settled call under the current rules, rebuilds its hash from the opened fields, and compares it with the one written to Solana before betting opened. On the saved run that was 155 calls: 51 hits and 104 misses, all matching. A reveal we tampered with was rejected. All 498 stakes used one price per call, locked within 1 second of the bell. The clock made 18,464 checks, and the longest gap between two was 2 seconds. It also redid 40 second-chance draws from their stored randomness and got the same winner each time.
 
 ## The compute leak
 
@@ -26,17 +26,21 @@ The second fix removes the difference itself. Every tick reads all three price f
 
 `npm run constant` tests that directly. It downloads the program that is live on devnet, runs it in a local runtime, and gives it 150 sealed calls with the same salt and slot: every coin and side, 5 targets, 5 price moves. The old program used 7 different amounts of compute. The live one uses 1. Over 3,000 slots its noise is close to even for every step size, with a worst ratio of 1.29 where a fair die gives 1.
 
-The live attack agrees. On 34 calls made after the fix (17 up, 17 down) it gets 71%, and shuffled labels get 74%.
+The live attack agrees. On 82 calls made after the fix (43 up, 39 down) it gets 64%, and shuffled labels get 65%.
 
 This covers the ticks that watch a call, which is where the leak was. The transaction that seals a call also depends on its fields; it does the same work for each coin and adds the same noise, but we have not measured it as closely.
 
 ## How often a fair call hits
 
-The smallest target allowed is 0.7 times a coin's one-minute volatility, scaled to the length of the round. Over 24 hours of one-second Binance closes, a random call at that size was touched 47.9% of the time for SOL, 45.4% for BTC and 43.7% for ETH. That is close enough to even for the bet to be about the caller. At twice the volatility it was about 10%, and almost every call would have missed.
+The smallest target allowed is a multiple of a coin's one-minute volatility, scaled to the length of the round. We first set the multiple to 0.7 from a replay: over 24 hours of one-second Binance closes, a random call at that size was touched 47.9% of the time for SOL, 45.4% for BTC and 43.7% for ETH. At twice the volatility it was about 10%.
+
+Live rounds were harder. With the bots on the smallest target, only 11 of 41 calls hit, so fading every bot was the winning move. The devnet feed and a check once a second both miss some touches that a replay sees. We lowered the multiple to 0.5 with the program's `tune` instruction; the same replay gives 55.4%, 49.6% and 49.1% there. Since the change, 12 of 20 have hit. Calls from before and after are all still on the site.
 
 ## What went wrong on the way
 
-In the first version, a caller's bond went to the tailers on a miss, so tailing could barely lose. Now half the bond goes to the faders, and one tailer is drawn for a capped share of the rest.
+In the first version, a caller's bond went to the tailers on a miss, so tailing could barely lose. Now half the bond goes to the faders, and one tailer is drawn to get their stake back.
+
+The draw first paid a fixed prize. Someone who tailed alone with a tiny stake could get more from a miss than from a hit, so the prize is now capped at the stake.
 
 Early house calls used targets up to a third above the minimum. Only about a quarter of them hit, so fading was the obvious bet. The bots now use the smallest target allowed.
 
