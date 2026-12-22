@@ -57,7 +57,6 @@ function Which({ m, address }: { m: Market; address: string }) {
   const pts = s.history.filter((h) => h.t >= m.lockTs - 1).slice(-400);
   return (
     <div className="which">
-      <h2>Which one is in the envelope?</h2>
       {COINS.map((c, i) => {
         const line = pts.map((h) => h.p[i]), from = line[0], move = from ? (line.at(-1)! / from - 1) * 100 : 0, wide = Math.max(0.03, ...line.map((v) => Math.abs(v / from - 1) * 100)) * 1.1;
         return (
@@ -92,7 +91,9 @@ export function Table({ address, headline, onNext }: { address: string; headline
   const [m, s, missing] = useMarket(address);
   const t = useNow();
   const [stake, setStake] = useState(0.05), [busy, setBusy] = useState(""), [note, setNote] = useState(""), [error, setError] = useState("");
-  const claimed = useRef<string>("");
+  const claimed = useRef<string>(""), box = useRef<HTMLDivElement>(null), played = !!m && m.status === 3 && m.positions.some((p) => p.owner.equals(me.publicKey));
+  // Bring the result into view if the page has been scrolled past it.
+  useEffect(() => { if (played && box.current && box.current.getBoundingClientRect().top < 0) box.current.parentElement!.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }, [played, address]);
   const mine = m?.positions.filter((p) => p.owner.equals(me.publicKey)) ?? [];
   useEffect(() => { setNote(""); setError(""); }, [address]);
   useEffect(() => {
@@ -121,13 +122,14 @@ export function Table({ address, headline, onNext }: { address: string; headline
   const fadeWin = add + ((tails + m.bond / 2n) * add) / (m.fadePool + add);
   const total = Number(m.tailPool + m.fadePool) || 1;
   const { won, put, net } = paidTo(m, me.publicKey.toBase58()), over = m.status === 3 && put > 0n;
+  const guessing = (m.status === 1 || m.status === 2) && !isStalled(m, t) && !ownCall;
   const gain = (back: bigint) => `+${Math.round((Number(back - add) / Number(add)) * 100)}%`;
   const verdict = net > 0n ? `You won ${sol(net)} SOL.` : net === 0n ? "You broke even." : `You lost ${sol(-net)} SOL.`;
   return (
-    <div className={over ? "table over" : "table"}>
+    <div className={over ? "table over" : "table"} ref={box}>
       <div className="env-wrap"><Envelope m={m} left={left} share={share} from={nameOf(m.caller)} /></div>
       <div className="table-side">
-        {over ? <><h1 className={net > 0n ? "verdict-won" : ""}>{verdict}</h1><p className="who">{ownCall ? `Your call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.` : `You ${mine[0].side === TAIL ? "tailed" : "faded"}, and the call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.`} {won === 0n ? "" : mine.every((p) => p.claimed) ? `${sol(won)} is back in your balance.` : `Paying ${sol(won)} into your balance…`}</p></> : headline}
+        {over ? <><h1 className={net > 0n ? "verdict-won" : ""}>{verdict}</h1><p className="who">{ownCall ? `Your call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.` : `You ${mine[0].side === TAIL ? "tailed" : "faded"}, and the call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.`} {won === 0n ? "" : mine.every((p) => p.claimed) ? `${sol(won)} is back in your balance.` : `Paying ${sol(won)} into your balance…`}</p></> : guessing ? <><h1 className="small">Which one is in the envelope?</h1><Which m={m} address={address} /></> : headline}
         {over && <div className="chips after">{onNext ? <button className="cta" onClick={onNext}>Next call</button> : <Link to="/" className="cta">Next call</Link>}<Share address={address} label="Share this envelope" text={`${ownCall ? "I sealed" : mine[0].side === TAIL ? "I tailed" : "I faded"} a call nobody could read. It was ${callText(m)}, and ${verdict.replace("You", "I").replace(/\.$/, "")} of devnet play money.`} /></div>}
         <p className="who">Called by <Link to={`/caller/${m.caller.toBase58()}`}>{ownCall ? "you" : nameOf(m.caller)}</Link>{isHouse(m.caller) && !/bot$/.test(nameOf(m.caller)) ? " (bot)" : ""}, with {sol(m.bond)} SOL of {ownCall ? "your" : "their"} own on it.</p>
         {!ownCall && <Form m={m} />}
@@ -156,7 +158,7 @@ export function Table({ address, headline, onNext }: { address: string; headline
         {open && ownCall && <div className="chips"><Share address={address} label="Copy the link" text="I sealed a crypto call. Nobody can read it until it settles, and I can't change it. Tail me or fade me:" /></div>}
         {m.status === 0 && left <= 0 && !isStalled(m, t) && <p className="state">The bell is ringing…</p>}
         {(m.status === 1 || m.status === 2) && <p className="state">Everyone got the same price at the bell. The clock checks the target every second. If it's touched, the envelope opens early.</p>}
-        {(m.status === 1 || m.status === 2) && !isStalled(m, t) && !ownCall && <Which m={m} address={address} />}
+
         {isStalled(m, t) && <p className="state">This call's clock stopped. <button className="text" onClick={() => rescue(m.address).catch((e) => setError(errorText(e)))}>Refund everyone</button></p>}
         {mine.length > 0 && m.status < 3 && !ownCall && <p className="mine">Your stake: {mine.map((p) => `${p.side === TAIL ? "Tail" : "Fade"} ${sol(p.amount)}`).join(", ")} SOL</p>}
         {m.status === 3 && <Result m={m} address={address} />}
