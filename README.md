@@ -72,7 +72,7 @@ On plain Solana the call would be public the moment it was written. With an ordi
 
 We also found a leak in our own design. Transactions on the rollup are public, and so is the compute they use. Asking "is the price above the target" cost a few units more than "is it below". Our first fix burned a random amount on every tick, and it looked fine until we noticed the noise came in steps of 14. Cancelling the steps told up from down with 96% accuracy over 66 calls.
 
-So we rewrote the check. It now runs the same instructions whatever the coin, side, target and price, and the noise moves one unit at a time. Run on the live program, 150 different sealed calls cost exactly the same compute. The same attack on 18 new calls gets 81%, where shuffled labels get 81%. [docs/EVAL.md](docs/EVAL.md) says what that does and doesn't show.
+So we rewrote the check. It now runs the same instructions whatever the coin, side, target and price, and the noise moves one unit at a time. Run on the live program, 150 different sealed calls cost exactly the same compute. The same attack on 34 new calls gets 71%, where shuffled labels get 74%. [docs/EVAL.md](docs/EVAL.md) says what that does and doesn't show.
 
 Every figure on this page comes from a saved run in [docs/evidence](docs/evidence), and [docs/CLAIMS.md](docs/CLAIMS.md) says which one.
 

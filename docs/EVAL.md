@@ -26,7 +26,7 @@ The second fix removes the difference itself. Every tick reads all three price f
 
 `npm run constant` tests that directly. It downloads the program that is live on devnet, runs it in a local runtime, and gives it 150 sealed calls with the same salt and slot: every coin and side, 5 targets, 5 price moves. The old program used 7 different amounts of compute. The live one uses 1. Over 3,000 slots its noise is close to even for every step size, with a worst ratio of 1.29 where a fair die gives 1.
 
-The live attack agrees. On 18 calls made after the fix (11 up, 7 down) it gets 81%, and shuffled labels get 81%.
+The live attack agrees. On 34 calls made after the fix (17 up, 17 down) it gets 71%, and shuffled labels get 74%.
 
 This covers the ticks that watch a call, which is where the leak was. The transaction that seals a call also depends on its fields; it does the same work for each coin and adds the same noise, but we have not measured it as closely.
 
