@@ -1,0 +1,256 @@
+import { useMemo, useRef, useState } from "react";
+import { COINS, LONG, PROGRAM_ID, SHORT, minTargetBps, type MarketHead } from "../../client/index.ts";
+import { HOUSE } from "../../client/house.ts";
+import { cashOut, checkReceipt, explorer, getPlayMoney, lamports, me, nameOf, sealCall, secretKey, shortKey, sol, useChain } from "./chain.ts";
+import { pct, price } from "./Envelope.tsx";
+import { Link, Out, Row, Table, errorText, go, isStalled, useNow } from "./ui.tsx";
+import rules from "../../docs/evidence/rules.json";
+import attack from "../../docs/evidence/attack.json";
+
+/** Which call to put on the table: one you can still join, else one being watched, else the last one opened. */
+function pick(list: MarketHead[], t: number, held: string | null, heldSince: number, staked: boolean) {
+  const cur = held ? list.find((m) => m.address.toBase58() === held) : undefined;
+  if (cur && !isStalled(cur, t) && ((cur.status < 3 && (staked || cur.status === 0)) || (cur.status === 3 && t - Math.max(cur.settledTs, heldSince) < 14))) return held;
+  const live = list.filter((m) => m.status < 3 && !isStalled(m, t) && m.sealed);
+  const open = live.filter((m) => m.status === 0 && m.bellTs - t > 6 && m.bellTs - t < 900).sort((a, b) => a.bellTs - b.bellTs)[0];
+  const watch = live.filter((m) => m.status > 0 || m.bellTs - t <= 6).sort((a, b) => a.bellTs + a.horizonSecs - b.bellTs - b.horizonSecs)[0];
+  return (open ?? watch ?? list.find((m) => m.status === 3 && m.receiptsOk && m.outcome !== 3))?.address.toBase58() ?? null;
+}
+
+export function Home() {
+  const s = useChain(), t = useNow(1000);
+  const list = useMemo(() => [...s.heads.values()].sort((a, b) => b.bellTs - a.bellTs), [s.heads]);
+  const held = useRef<string | null>(null), since = useRef(0);
+  const staked = !!held.current && !!s.full.get(held.current)?.positions.some((p) => p.owner.equals(me.publicKey));
+  const cur = pick(list, t, held.current, since.current, staked);
+  if (cur !== held.current) { held.current = cur; since.current = t; }
+  const others = list.filter((m) => m.status < 3 && !isStalled(m, t) && m.address.toBase58() !== cur);
+  const done = list.filter((m) => m.status === 3 && m.receiptsOk).slice(0, 12);
+  const waiting = !!cur && s.heads.get(cur)?.status === 3 && !others.some((m) => m.status === 0);
+  const headline = <><h1>Bet on the caller, before anyone can see the call.</h1>{waiting && <p className="next"><span className="busy">A bot is sealing the next call. It lands here in a few seconds.</span></p>}</>;
+  return (
+    <>
+      <section className="band blue">
+        {cur ? <Table address={cur} headline={headline} /> : (
+          <div className="table"><div className="env-wrap placeholder" /><div className="table-side">{headline}<p>{!s.loaded ? "Finding calls on the rollup…" : s.online ? "No calls on the table right now. Seal the first one." : "Can't reach the rollup. Retrying every 20 seconds."}</p><Link to="/seal" className="cta">Seal a call</Link></div></div>
+        )}
+      </section>
+      <section className="band white">
+        <div className="split">
+          <div>
+            <h2>Why seal it?</h2>
+            <p>Follow a crypto caller and you buy after they did. By the time the post goes up, you are the one they sell to. In a study of about 36,000 influencer tweets, the tokens they pushed were up 1.83% after a day and down 19% after three months.<sup><Out href="https://www.library.hbs.edu/working-knowledge/when-celebrity-crypto-influencers-rake-in-cash-investors-lose-big">source</Out></sup></p>
+            <p>Here the caller locks the coin, the side and the target first, puts their own money on it, and can't edit, delete or cancel. You bet on whether they're right. Everyone gets the same price, at the same second.</p>
+          </div>
+          <ol className="steps">
+            <li><b>Seal</b><span>The call goes into a private rollup. Solana keeps only its fingerprint.</span></li>
+            <li><b>Tail or fade</b><span>Say it hits, or say it misses. Nobody can see what it is.</span></li>
+            <li><b>Bell</b><span>An onchain clock takes one price for everyone.</span></li>
+            <li><b>Open</b><span>The clock opens the envelope and the winners are paid. No one can refuse.</span></li>
+          </ol>
+        </div>
+      </section>
+      <section className="band pale">
+        <div className="split wide">
+          <div>
+            <h2>On the table</h2>
+            {others.length ? <div className="rows">{others.map((m) => <Row key={m.address.toBase58()} m={m} t={t} />)}</div> : <p>One call at a time right now. <Link to="/seal">Seal your own</Link> and it shows up here.</p>}
+            <h2 className="gap">Just opened</h2>
+            {done.length ? <div className="rows">{done.map((m) => <Row key={m.address.toBase58()} m={m} t={t} />)}</div> : <p>Nothing has settled yet.</p>}
+          </div>
+          <div><h2>Callers</h2><Callers list={list} /></div>
+        </div>
+      </section>
+    </>
+  );
+}
+
+function record(list: MarketHead[]) {
+  const by = new Map<string, { who: string; hit: number; miss: number; net: bigint; total: number }>();
+  for (const m of list) {
+    if (m.status !== 3 || !m.receiptsOk) continue;
+    const k = m.caller.toBase58(), r = by.get(k) ?? { who: k, hit: 0, miss: 0, net: 0n, total: 0 };
+    r.total++;
+    if (m.outcome === 1) { r.hit++; if (!m.refund) r.net += m.callerCut + ((m.fadePool - m.callerCut) * m.bond) / m.tailPool; }
+    if (m.outcome === 2) { r.miss++; if (!m.refund) r.net -= m.bond; }
+    by.set(k, r);
+  }
+  return [...by.values()].sort((a, b) => b.hit / (b.hit + b.miss || 1) - a.hit / (a.hit + a.miss || 1) || b.total - a.total);
+}
+function Callers({ list }: { list: MarketHead[] }) {
+  const rows = record(list).filter((r) => r.total > 1 || r.who === me.publicKey.toBase58()).slice(0, 8);
+  if (!rows.length) return <p>Records appear once calls settle.</p>;
+  return (
+    <div className="callers">
+      {rows.map((r) => <Link key={r.who} to={`/caller/${r.who}`} className="caller">
+        <span className="caller-name">{nameOf(r.who)}</span>
+        <span className="hits" aria-hidden="true"><i style={{ width: `${(r.hit / Math.max(1, r.hit + r.miss)) * 100}%` }} /></span>
+        <span className="caller-n">{r.hit} of {r.hit + r.miss} hit</span>
+        <span className={r.net >= 0n ? "net up" : "net"}>{r.net >= 0n ? "+" : "-"}{sol(r.net < 0n ? -r.net : r.net, 2)}</span>
+      </Link>)}
+    </div>
+  );
+}
+
+export function CallPage({ address }: { address: string }) {
+  const s = useChain(), m = s.full.get(address);
+  return (
+    <>
+      <section className="band blue"><Table address={address} headline={<h1 className="small">{m?.status === 3 ? "This envelope is open." : "Nobody can read this yet."}</h1>} /></section>
+      {m && (
+        <section className="band white">
+          <div className="split">
+            <div>
+              <h2>Who's in</h2>
+              <table><thead><tr><th>Who</th><th>Side</th><th className="n">Stake, SOL</th></tr></thead><tbody>
+                {m.positions.map((p, i) => <tr key={i}><td><Out href={explorer("address", p.owner.toBase58())}>{nameOf(p.owner)}</Out></td><td>{i === 0 ? "Caller's bond" : p.side ? "Fade" : "Tail"}</td><td className="n">{sol(p.amount)}</td></tr>)}
+              </tbody></table>
+            </div>
+            <div>
+              <h2>The record</h2>
+              <dl>
+                <dt>Fingerprint on Solana</dt><dd className="hex">{Array.from(m.commitment, (b) => b.toString(16).padStart(2, "0")).join("")}</dd>
+                <dt>Sealed</dt><dd>{m.sealed ? `${Math.max(0, m.bellTs - m.sealedTs)} seconds before the bell` : "Not yet"}</dd>
+                {m.lockTs > 0 && <><dt>Price taken</dt><dd>{m.lockTs - m.bellTs <= 0 ? "In the same second as the bell" : `${m.lockTs - m.bellTs} s after the bell`}, slot {m.lockSlot.toLocaleString("en-US")}</dd></>}
+                <dt>Clock</dt><dd>{m.ticks} checks, longest gap {m.maxTickGapS} s</dd>
+                {m.receiptsOk && <><dt>Entry, exit</dt><dd>{price(m.entryPrice)}, {price(m.exitPrice)}</dd><dt>Smallest target allowed</dt><dd>{pct(m.minTargetBps)}, set by this coin's own volatility</dd></>}
+              </dl>
+              <p className="links">
+                <Out href={explorer("address", m.address.toBase58())}>Market on Solana</Out><Out href={explorer("address", m.address.toBase58(), "rollup")}>Market on the rollup</Out><Out href={explorer("address", m.crank.toBase58(), "rollup")}>Its clock</Out>
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+const MODES = [{ name: "Flash", bell: 60, horizon: 60, text: "1 minute to join, 1 minute to hit" }, { name: "Short", bell: 180, horizon: 300, text: "3 minutes to join, 5 to hit" }, { name: "Long", bell: 600, horizon: 3600, text: "10 minutes to join, an hour to hit" }];
+export function Seal() {
+  const s = useChain();
+  const [coin, setCoin] = useState(0), [side, setSide] = useState<number>(LONG), [mult, setMult] = useState(1.2), [mode, setMode] = useState(0), [bond, setBond] = useState(0.1);
+  const [steps, setSteps] = useState<string[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const min = s.vol ? minTargetBps(s.vol, coin, MODES[mode].horizon) : 8, target = Math.max(min + 1, Math.round(min * mult));
+  const p = s.prices[coin], goal = p * (1 + ((side === LONG ? 1 : -1) * target) / 10_000);
+  const run = async () => {
+    setBusy(true); setError(""); setSteps([]);
+    const add = (x: string) => setSteps((v) => [...v, x]);
+    try {
+      const m = MODES[mode];
+      const address = await sealCall({ coin, side, targetBps: target, bond: lamports(bond), bellSecs: m.bell, horizonSecs: m.horizon, mode: mode === 0 ? 1 : 0 }, add);
+      go(`/call/${address}`);
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <section className="band blue">
+      <div className="studio">
+        <form onSubmit={(e) => { e.preventDefault(); run(); }}>
+          <h1>Seal a call</h1>
+          <fieldset disabled={busy}>
+            <legend>Coin</legend>
+            <div className="chips">{COINS.map((c) => <button type="button" key={c.id} className={coin === c.id ? "chip on" : "chip"} aria-pressed={coin === c.id} onClick={() => setCoin(c.id)}>{c.symbol}{s.prices[c.id] ? <small>{price(s.prices[c.id])}</small> : null}</button>)}</div>
+          </fieldset>
+          <fieldset disabled={busy}>
+            <legend>It will go</legend>
+            <div className="chips"><button type="button" className={side === LONG ? "chip on" : "chip"} aria-pressed={side === LONG} onClick={() => setSide(LONG)}>Up</button><button type="button" className={side === SHORT ? "chip on" : "chip"} aria-pressed={side === SHORT} onClick={() => setSide(SHORT)}>Down</button></div>
+          </fieldset>
+          <fieldset disabled={busy}>
+            <legend><label htmlFor="target">By at least {pct(target)}</label></legend>
+            <input id="target" type="range" min="1" max="4" step="0.1" value={mult} onChange={(e) => setMult(Number(e.target.value))} />
+            <p className="hint">Smallest allowed is {pct(min)}, set by how much {COINS[coin].symbol} moves on its own.</p>
+          </fieldset>
+          <fieldset disabled={busy}>
+            <legend>Time</legend>
+            <div className="chips">{MODES.map((m, i) => <button type="button" key={m.name} className={mode === i ? "chip on" : "chip"} aria-pressed={mode === i} onClick={() => setMode(i)}>{m.name}</button>)}</div>
+            <p className="hint">{MODES[mode].text}.</p>
+          </fieldset>
+          <fieldset disabled={busy}>
+            <legend>Your bond</legend>
+            <div className="chips">{[0.05, 0.1, 0.25].map((b) => <button type="button" key={b} className={bond === b ? "chip on" : "chip"} aria-pressed={bond === b} onClick={() => setBond(b)}>{b} SOL</button>)}</div>
+            <p className="hint">Miss, and you lose it: half to the people who faded you, half to the house pot. Followers can tail up to {bond / 2} SOL in total, so fading your own call never pays.</p>
+          </fieldset>
+        </form>
+        <div className="letter-card">
+          <p className="letter-lead">What you're about to seal</p>
+          <p className="letter-big">{COINS[coin].symbol} {side === LONG ? "up" : "down"} {pct(target)}</p>
+          {p > 0 && <p>At today's price that means touching {price(goal)}, from {price(p)}. The real entry is taken at the bell.</p>}
+          <p>If you hit, you share the Fade pool like everyone who tailed you, plus a 10% cut of it.</p>
+          <button className="cta red" onClick={run} disabled={busy || !p}>{busy ? "Sealing…" : "Seal it"}</button>
+          <ul className="progress" aria-live="polite">{steps.map((x, i) => <li key={x} className={i === steps.length - 1 && busy ? "doing" : "done"}>{x}</li>)}</ul>
+          {error && <p className="error" role="alert">{error}</p>}
+          <p className="fine">Devnet only, no real money. You can't edit or cancel after this.</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function CallerPage({ who }: { who: string }) {
+  const s = useChain(), t = useNow(1000);
+  const list = [...s.heads.values()].filter((m) => m.caller.toBase58() === who).sort((a, b) => b.bellTs - a.bellTs);
+  const r = record(list)[0];
+  return (
+    <>
+      <section className="band blue"><div className="profile"><div><h1>{nameOf(who)}</h1><p>{HOUSE[who]?.about ?? (who === me.publicKey.toBase58() ? "Your calls. This record can't be edited, by you or by us." : "This record can't be edited, by them or by us.")}</p></div>
+        <dl className="figures"><div><dt>Hit</dt><dd>{r?.hit ?? 0}</dd></div><div><dt>Missed</dt><dd>{r?.miss ?? 0}</dd></div><div><dt>Net, SOL</dt><dd>{r ? `${r.net < 0n ? "-" : "+"}${sol(r.net < 0n ? -r.net : r.net, 2)}` : "0"}</dd></div></dl></div></section>
+      <section className="band white"><h2>Every call, including the bad ones</h2>{list.length ? <div className="rows">{list.slice(0, 60).map((m) => <Row key={m.address.toBase58()} m={m} t={t} />)}</div> : <p>No calls yet. {who === me.publicKey.toBase58() && <Link to="/seal">Seal your first</Link>}</p>}</section>
+    </>
+  );
+}
+
+export function Proof() {
+  const s = useChain();
+  const done = [...s.heads.values()].filter((m) => m.status === 3 && m.receiptsOk && m.commitment);
+  const [res, setRes] = useState<{ n: number; ok: number } | null>(null), [busy, setBusy] = useState(false);
+  const run = async () => { setBusy(true); let ok = 0, n = 0; for (const m of done.slice(0, 20)) { n++; try { if ((await checkReceipt(m)).ok) ok++; } catch { /* counted as not verified */ } setRes({ n, ok }); } setBusy(false); };
+  const probes = attack.results.length, leaked = attack.results.filter((r: { leaked: boolean }) => r.leaked).length;
+  return (
+    <>
+      <section className="band blue"><div className="profile"><div><h1>Don't trust it. Check it.</h1><p>Everything here runs from your browser against public devnet endpoints, or comes from a script in the repo you can run again.</p></div>
+        <dl className="figures"><div><dt>Attempts to read a sealed call</dt><dd>{probes}</dd></div><div><dt>That learned anything</dt><dd>{leaked}</dd></div><div><dt>Rule-breaking moves refused</dt><dd>{rules.rejected} of {rules.attempts}</dd></div></dl></div></section>
+      <section className="band white"><div className="split"><div>
+        <h2>Check the receipts yourself</h2>
+        <p>For each settled call, your browser rebuilds the fingerprint from the opened coin, side, target and salt, then compares it with the one stored on Solana before the first bet.</p>
+        <button className="cta" onClick={run} disabled={busy || !done.length}>{busy ? "Checking…" : `Check the last ${Math.min(20, done.length)} calls`}</button>
+        {res && <p className="receipt" role="status">{res.ok} of {res.n} receipts match Solana.</p>}
+        <h2 className="gap">Moves the program refused</h2>
+        <table><thead><tr><th>Attempt</th><th>Answer</th></tr></thead><tbody>{rules.results.map((r) => <tr key={r.attempt}><td>{r.attempt}</td><td>{/^[A-Z]\w+$/.test(r.reason) ? r.reason.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() : "refused"}</td></tr>)}</tbody></table>
+      </div><div>
+        <h2>Who can see what</h2>
+        <table className="stack"><thead><tr><th>While sealed</th><th>Coin, side, target</th><th>Pools, clock</th></tr></thead><tbody>
+          {["Anyone on Solana", "Anyone on the rollup", "Followers", "The caller", "Another program"].map((w) => <tr key={w}><td>{w}</td><td>Hidden</td><td>Public</td></tr>)}
+          <tr><td>The program itself, inside the enclave</td><td>Reads it</td><td>Writes it</td></tr>
+        </tbody></table>
+        <h2 className="gap">What this can't promise</h2>
+        <ul className="plain">
+          <li>The caller remembers what they sealed. They can tell people.</li>
+          <li>Privacy rests on the rollup's secure hardware (Intel TDX), run by MagicBlock. If that breaks, sealed calls can be read. They still can't be changed: the fingerprint is on Solana.</li>
+          <li>Someone rich enough to move SOL, BTC or ETH could push a price to a target. That's why there are no small coins and the smallest target follows volatility.</li>
+          <li>Devnet only. The house bots are ours and are labelled.</li>
+        </ul>
+        <p className="links"><Out href={explorer("address", PROGRAM_ID.toBase58())}>Program on Solana</Out><Out href="https://github.com/Prashant-thakur77/sealed-call">Source code</Out></p>
+      </div></div></section>
+    </>
+  );
+}
+
+export function Wallet() {
+  const s = useChain();
+  const [step, setStep] = useState(""), [error, setError] = useState(""), [tx, setTx] = useState(""), [key, setKey] = useState(false);
+  const act = async (f: () => Promise<unknown>) => { setError(""); setTx(""); try { const r = await f(); if (typeof r === "string") setTx(r); } catch (e) { setError(errorText(e)); } finally { setStep(""); } };
+  return (
+    <section className="band blue"><div className="profile"><div><h1>Your play money</h1>
+      <p>A throwaway devnet wallet that lives in this browser. Address <Out href={explorer("address", me.publicKey.toBase58())}>{shortKey(me.publicKey)}</Out>.</p>
+      <div className="chips">
+        {!s.vaultOnRollup && <button className="cta" disabled={!!step} onClick={() => act(() => getPlayMoney(setStep))}>Get free devnet SOL</button>}
+        {s.vaultOnRollup && <button className="cta" disabled={!!step} onClick={() => act(() => cashOut(setStep))}>Cash out to Solana</button>}
+        <button className="chip" onClick={() => setKey(!key)}>{key ? "Hide" : "Show"} secret key</button>
+      </div>
+      <p className="live" role="status">{step && <span className="busy">{step}…</span>}{tx && <>Paid to your wallet on Solana. <Out href={explorer("tx", tx)}>See the transaction</Out></>}</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {key && <p className="terminal hex">{secretKey()}</p>}
+    </div>
+      <dl className="figures"><div><dt>Ready to bet, SOL</dt><dd>{s.vault === null ? "0.00" : sol(s.vault)}</dd></div><div><dt>In your wallet, SOL</dt><dd>{sol(s.wallet)}</dd></div></dl></div></section>
+  );
+}

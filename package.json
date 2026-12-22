@@ -11,21 +11,35 @@
     "setup": "tsx scripts/setup.ts",
     "attack": "tsx scripts/attack.ts",
     "rules": "tsx scripts/rules.ts",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "dev": "vite",
+    "build": "vite build",
+    "house": "tsx house/local.ts",
+    "deploy": "vite build && wrangler deploy"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.32.1",
+    "@fontsource-variable/archivo": "^5.3.1",
     "@magicblock-labs/ephemeral-rollups-sdk": "^0.18.3",
     "@solana/web3.js": "^1.99.0",
     "bn.js": "^5.2.5",
     "bs58": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tweetnacl": "^1.0.3"
   },
   "devDependencies": {
     "@types/bn.js": "^5.2.0",
     "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "playwright": "^1.66.1",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
+    "vite": "^8.4.5",
+    "vite-plugin-node-polyfills": "^0.28.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.2"
   }
 }
