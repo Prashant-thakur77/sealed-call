@@ -31,10 +31,10 @@ function Score() {
 }
 
 /** Which call to put on the table: one you can still join, else one being watched, else the last one opened.
- *  A call you bet on stays until you ask for the next one. */
+ *  It stays there until its envelope opens, and one you have a stake or a guess in stays until you ask for the next. */
 function pick(list: MarketHead[], t: number, held: string | null, heldSince: number, staked: boolean) {
   const cur = held ? list.find((m) => m.address.toBase58() === held) : undefined;
-  if (cur && !isStalled(cur, t) && ((cur.status < 3 && (staked || cur.status === 0)) || (cur.status === 3 && (staked || t - Math.max(cur.settledTs, heldSince) < 14)))) return held;
+  if (cur && !isStalled(cur, t) && (cur.status < 3 || staked || (heldSince < cur.settledTs && t - cur.settledTs < 14))) return held;
   const live = list.filter((m) => m.status < 3 && !isStalled(m, t) && m.sealed);
   const open = live.filter((m) => m.status === 0 && m.bellTs - t > 12 && m.bellTs - t < 900).sort((a, b) => a.bellTs - b.bellTs)[0];
   const watch = live.filter((m) => m.status > 0 || m.bellTs - t <= 12).sort((a, b) => a.bellTs + a.horizonSecs - b.bellTs - b.horizonSecs)[0];
@@ -43,26 +43,26 @@ function pick(list: MarketHead[], t: number, held: string | null, heldSince: num
 
 const leftBefore = (a: string) => { try { return !!sessionStorage.getItem(`sealed-call:left:${a}`); } catch { return false; } };
 export function Home() {
-  const s = useChain(), t = useNow(1000);
+  const s = useChain(), t = useNow(1000), book = useBook();
   const list = useMemo(() => [...s.heads.values()].sort((a, b) => b.bellTs - a.bellTs), [s.heads]);
   const held = useRef<string | null>(null), since = useRef(0), [left, leave] = useState<string | null>(null);
   // Coming back to the page: pick up the round you have money in, or the one that opened while you were away.
   const back = useRef(false);
   if (!back.current && s.loaded && s.online) {
     back.current = true;
-    held.current = myBets().slice(0, 5).find((a) => { const m = s.heads.get(a); return !!m && !isStalled(m, t) && (m.status < 3 || t - m.settledTs < 300) && !leftBefore(a); }) ?? held.current;
+    held.current = [...myBets().slice(0, 5), ...Object.keys(book.guesses)].find((a) => { const m = s.heads.get(a); return !!m && !isStalled(m, t) && (m.status < 3 || t - m.settledTs < 300) && !leftBefore(a); }) ?? held.current;
   }
-  const staked = !!held.current && held.current !== left && myBets().includes(held.current);
+  const staked = !!held.current && held.current !== left && (myBets().includes(held.current) || held.current in book.guesses);
   const cur = pick(list, t, held.current === left ? null : held.current, since.current, staked);
   if (cur !== held.current) { held.current = cur; since.current = t; }
   const others = list.filter((m) => m.status < 3 && !isStalled(m, t) && m.address.toBase58() !== cur);
-  const done = list.filter((m) => m.status === 3 && m.receiptsOk).slice(0, 12);
+  const done = list.filter((m) => m.status === 3 && m.receiptsOk).slice(0, 8);
   const waiting = !!cur && s.heads.get(cur)?.status === 3 && !others.some((m) => m.status === 0);
   const headline = <><h1>Bet on the caller, before anyone can see the call.</h1>{waiting && <p className="next"><span className="busy">A bot is sealing the next call. It lands here in a few seconds.</span></p>}</>;
   return (
     <>
       <section className="band blue">
-        {cur && s.online ? <Table address={cur} headline={headline} onNext={() => { leave(cur); try { sessionStorage.setItem(`sealed-call:left:${cur}`, "1"); } catch { /* not essential */ } }} /> : s.loaded && !s.online ? <Replay headline={<>{headline}<p className="error">Can't reach the devnet rollup right now. Retrying every 20 seconds.</p></>} /> : (
+        {cur && s.online ? <Table address={cur} headline={headline} joinable={others.some((m) => m.status === 0 && m.sealed && m.bellTs - t > 12)} onNext={() => { leave(cur); try { sessionStorage.setItem(`sealed-call:left:${cur}`, "1"); } catch { /* not essential */ } }} /> : s.loaded && !s.online ? <Replay headline={<>{headline}<p className="error">Can't reach the devnet rollup right now. Retrying every 20 seconds.</p></>} /> : (
           <div className="table"><div className="env-wrap placeholder" /><div className="table-side">{headline}<p>{!s.loaded ? "Finding calls on the rollup…" : s.online ? "No calls on the table right now. Seal the first one." : "Can't reach the rollup. Retrying every 20 seconds."}</p><Link to="/seal" className="cta">Seal a call</Link></div></div>
         )}
       </section>

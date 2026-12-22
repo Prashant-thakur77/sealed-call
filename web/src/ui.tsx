@@ -59,7 +59,7 @@ export const paidTo = (m: Market, who: string) => {
 function Form({ m }: { m: MarketHead }) {
   const s = useChain(), done = [...s.heads.values()].filter((x) => x.caller.equals(m.caller) && x.status === 3 && x.receiptsOk && (x.outcome === 1 || x.outcome === 2) && !x.address.equals(m.address)).sort((a, b) => b.settledTs - a.settledTs);
   if (!done.length) return <p className="form">{s.loaded ? "First call. No record yet." : "\u00a0"}</p>;
-  return <p className="form"><b>{done.filter((x) => x.outcome === 1).length} of {done.length}</b> calls hit so far. Last {Math.min(5, done.length)}: <span className="dots" role="img" aria-label={done.slice(0, 5).map((x) => (x.outcome === 1 ? "hit" : "miss")).join(", ")}>{done.slice(0, 5).map((x) => <i key={x.address.toBase58()} className={x.outcome === 1 ? "yes" : ""} />)}</span></p>;
+  return <p className="form"><b>{done.filter((x) => x.outcome === 1).length} of {done.length}</b> calls hit {m.status === 3 ? "before this one" : "so far"}. Last {Math.min(5, done.length)}: <span className="dots" role="img" aria-label={done.slice(0, 5).map((x) => (x.outcome === 1 ? "hit" : "miss")).join(", ")}>{done.slice(0, 5).map((x) => <i key={x.address.toBase58()} className={x.outcome === 1 ? "yes" : ""} />)}</span></p>;
 }
 
 /** Crack the envelope. It opens the second the target is touched, so a coin that crosses its line while the envelope stays shut wasn't the one. */
@@ -70,13 +70,13 @@ function Crack({ m, address, t }: { m: Market; address: string; t: number }) {
   useEffect(() => { if (gone > had.current) sound("cross"); had.current = gone; }, [gone]);
   return (
     <div className="crack">
-      <p className="crack-lead">It opens the second its target is touched. If a coin crosses a dashed line and nothing happens, it wasn't that one.</p>
+      <p className="crack-lead">It opens the second its target is touched. {house ? "If a coin goes well past its dashed line, stays there, and nothing happens, it wasn't that one." : "The dashed lines are the smallest targets allowed. A person can pick a bigger one, so nothing gets crossed out for you here."}</p>
       {COINS.map((c, i) => {
         const from = m.bellPrices[i] / 1e8 || pts[0]?.p[i], moves = pts.map((h) => (h.p[i] / from - 1) * 1e4), move = moves.at(-1) ?? 0, edge = line?.[i] ?? 0, wide = Math.max(3, edge * 1.35, ...moves.map((v) => Math.abs(v) * 1.08)), y = (v: number) => 24 - (v / wide) * 22;
         const near = [0, 1].map((d) => edge > 0 && !out[i][d] && (d ? -move : move) > edge * 0.75);
         return (
           <div className={near[0] || near[1] ? "suspect near" : "suspect"} key={c.id}>
-            <b>{c.symbol}</b>
+            <b>{c.symbol}{edge > 0 && <small>±{pct(edge)}</small>}</b>
             <svg viewBox="0 0 200 48" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="200" y1="24" y2="24" />{edge > 0 && [0, 1].map((d) => <line key={d} className={out[i][d] ? "edge gone" : "edge"} x1="0" x2="200" y1={y(d ? -edge : edge)} y2={y(d ? -edge : edge)} />)}<polyline points={moves.map((v, j) => `${((j / Math.max(20, moves.length - 1)) * 200).toFixed(1)},${y(v).toFixed(1)}`).join(" ")} /></svg>
             <span className="which-move">{move > -0.05 ? "+" : "-"}{Math.abs(move / 100).toFixed(3)}%</span>
             {[0, 1].map((d) => { const g = `${i}${d}`, on = mine?.g === g, x = out[i][d]; return <button key={d} className={`chip${on ? " on" : ""}${x ? " struck" : ""}`} disabled={x && !on} aria-pressed={on} aria-label={`${x ? "Ruled out: " : ""}${c.symbol} ${d ? "down" : "up"}`} onClick={() => lockGuess(m, g)}>{d ? "Down" : "Up"}</button>; })}
@@ -84,7 +84,6 @@ function Crack({ m, address, t }: { m: Market; address: string; t: number }) {
         );
       })}
       <p className="crack-foot">{mine && out[+mine.g[0]][+mine.g[1]] ? <><b>Your pick is out.</b> Switch now for {now} points.</> : mine ? <><b>{COINS[+mine.g[0]].symbol} {mine.g[1] === "1" ? "down" : "up"} for {mine.points} points.</b> You can switch, for {now}.</> : <><b>Name it now for {now} points.</b> Fewer every second. It's free.</>}</p>
-      {!house && <p className="hint">People can pick bigger targets than the dashed lines, so nothing is crossed out for you on this one.</p>}
     </div>
   );
 }
@@ -131,7 +130,9 @@ function Handle({ children, sealed, tense }: { children: ReactNode; sealed: bool
 }
 
 /** The table: one envelope, two buttons, and what happened. */
-export function Table({ address, headline, onNext }: { address: string; headline?: ReactNode; onNext?: () => void }) {
+/** At the bell the bet buttons go away, so keyboard focus moves to the board that replaces them. */
+const toBoard = (h: HTMLElement | null) => { if (h && document.activeElement === document.body) h.focus({ preventScroll: true }); };
+export function Table({ address, headline, onNext, joinable }: { address: string; headline?: ReactNode; onNext?: () => void; joinable?: boolean }) {
   const [m, s, missing] = useMarket(address);
   const t = useNow();
   const [stake, setStake] = useState(0.05), [busy, setBusy] = useState(""), [note, setNote] = useState(""), [error, setError] = useState("");
@@ -145,7 +146,7 @@ export function Table({ address, headline, onNext }: { address: string; headline
   useEffect(() => { if (m && m.status < 3) lineOf(m, s.vol); }, [address, !m, !s.vol]);
   useEffect(() => { setNote(""); setError(""); }, [address]);
   const sending = useRef(false); // a double tap must not send two bets
-  const play = useCallback(async (side: number, amount: bigint) => {
+  const play = useCallback(async (side: number, amount: bigint, from: HTMLElement) => {
     if (!m || sending.current) return;
     sending.current = true; setError(""); setNote(""); setBusy("Getting ready");
     try {
@@ -153,7 +154,7 @@ export function Table({ address, headline, onNext }: { address: string; headline
       setBusy(side === TAIL ? "Tailing" : "Fading");
       const { ms } = await back(m.address, side, amount);
       sound("stake"); setNote(`You're in. ${side === TAIL ? "Tailed" : "Faded"} ${sol(amount)} SOL in ${ms} ms, no fee.`);
-    } catch (e) { setError(errorText(e)); } finally { sending.current = false; setBusy(""); }
+    } catch (e) { setError(errorText(e)); } finally { sending.current = false; setBusy(""); setTimeout(() => { if (document.activeElement === document.body && from.isConnected) from.focus({ preventScroll: true }); }, 50); }
   }, [m, s.vaultOnRollup]);
 
   if (!m && missing) return <div className="table"><div className="env-wrap placeholder" /><div className="table-side"><h1 className="small">There's no call at this address.</h1><p>The link may be cut short, or the call was made on an older version.</p><Link to="/" className="cta">See the open call</Link></div></div>;
@@ -165,7 +166,7 @@ export function Table({ address, headline, onNext }: { address: string; headline
   const tailHit = tailAdd + (fadeCut * tailAdd) / (m.tailPool + tailAdd);
   const fadeWin = add + ((tails + m.bond / 2n) * add) / (m.fadePool + add);
   const total = Number(m.tailPool + m.fadePool) || 1;
-  const { won, put, net } = took!, over = m.status === 3 && put > 0n && !drama.opening;
+  const { won, put, net } = took!, over = m.status === 3 && put > 0n && !drama.opening, named = m.status === 3 && m.receiptsOk && !over && !drama.opening && !!book.guesses[address];
   const guessing = (m.status === 1 || m.status === 2) && !isStalled(m, t) && !ownCall;
   const gain = (back: bigint, put: bigint) => `+${Math.round((Number(back - put) / Number(put)) * 100)}%`;
   const saved = m.outcome === 2 && m.second.state >= DRAW.drawn && m.second.winner.equals(me.publicKey);
@@ -177,8 +178,9 @@ export function Table({ address, headline, onNext }: { address: string; headline
     <div className={over ? "table over" : "table"} ref={box}>
       <Handle sealed={m.sealed && m.status < 3} tense={drama.tense}><Envelope m={m} left={left} share={share} from={name} face={faceOf(name)} tense={drama.tense} />{drama.scraps > 0 && <Scraps key={drama.scraps} />}</Handle>
       <div className="table-side">
-        {drama.opening ? <h1 className="opening">It's opening…</h1> : over ? <><h1 className={net > 0n || (saved && net === 0n) ? "verdict-won" : ""}>{verdict}</h1><p className="who">{ownCall ? `Your call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.` : `You ${mine[0].side === TAIL ? "tailed" : "faded"}, and the call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.`} {won === 0n ? "" : paid ? `${sol(won)} is back in your balance.` : `Paying ${sol(won)} into your balance…`}</p></> : guessing ? <><h1 className="small">Crack the envelope.</h1><Crack m={m} address={address} t={t} /></> : headline}
+        {drama.opening ? <h1 className="opening">It's opening…</h1> : over ? <><h1 className={net > 0n || (saved && net === 0n) ? "verdict-won" : ""}>{verdict}</h1><p className="who">{ownCall ? `Your call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.` : `You ${mine[0].side === TAIL ? "tailed" : "faded"}, and the call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.`} {won === 0n ? "" : paid ? `${sol(won)} is back in your balance.` : `Paying ${sol(won)} into your balance…`}</p></> : guessing ? <><h1 className="small" tabIndex={-1} ref={toBoard}>Crack the envelope.</h1><Crack m={m} address={address} t={t} />{joinable && !mine.length && onNext && <p className="hint">Another call is open for bets. <button className="text" onClick={onNext}>Go to it</button></p>}</> : named ? <h1 className={cracked ? "verdict-won" : ""}>{cracked ? "You cracked it." : "Not this time."}</h1> : headline}
         {over && <div className="chips after">{onNext ? <button className="cta" onClick={onNext}>Next call</button> : <Link to="/" className="cta">Next call</Link>}<Share address={address} label="Share this envelope" text={`${ownCall ? "I sealed" : mine[0].side === TAIL ? "I tailed" : "I faded"} a call nobody could read. It was ${callText(m)}, and ${said}${net === 0n ? "" : " of devnet play money"}.`} /></div>}
+        {named && <div className="chips after">{onNext ? <button className="cta" onClick={onNext}>Next call</button> : <Link to="/" className="cta">Next call</Link>}</div>}
         <div className="caller-card"><Stamp art={faceOf(name)} value="CALLER" /><div>{says && <p className="says" key={says}>{says}</p>}
         <p className="who">Called by <Link to={`/caller/${m.caller.toBase58()}`}>{ownCall ? "you" : nameOf(m.caller)}</Link>{isHouse(m.caller) && !/bot$/.test(nameOf(m.caller)) ? " (bot)" : ""}, with {sol(m.bond)} SOL of {ownCall ? "your" : "their"} own on it.</p>
         {!ownCall && <Form m={m} />}</div></div>
@@ -192,10 +194,10 @@ export function Table({ address, headline, onNext }: { address: string; headline
               {[0.01, 0.05, 0.1].map((v) => <button key={v} className={v === stake ? "chip on" : "chip"} aria-pressed={v === stake} onClick={() => setStake(v)}>{v} SOL</button>)}
             </div>
             <div className="sides">
-              <button className="tail" disabled={!!busy || full} onClick={() => play(TAIL, tailAdd)}>
+              <button className="tail" disabled={!!busy || full} onClick={(e) => play(TAIL, tailAdd, e.currentTarget)}>
                 <strong>Tail it</strong><span>{full ? "The Tail side is full" : `${tailAdd < add ? `Last ${sol(tailAdd)} of room: ` : ""}${m.fadePool > 0n ? `${sol(tailHit)} back if it hits, ${gain(tailHit, tailAdd)}` : "Pays more as people fade"}`}</span>
               </button>
-              <button className="fade" disabled={!!busy} onClick={() => play(FADE, add)}>
+              <button className="fade" disabled={!!busy} onClick={(e) => play(FADE, add, e.currentTarget)}>
                 <strong>Fade it</strong><span>{sol(fadeWin)} back if it misses, {gain(fadeWin, add)}</span>
               </button>
             </div>
@@ -232,7 +234,7 @@ function Result({ m, address }: { m: Market; address: string }) {
   return (
     <div className="result">
       {m.outcome === 3 ? <p className="state">No fair result, so everyone got their stake back.</p>
-        : <p className="state">It was {callText(m)}. {m.refund ? "Nobody took the other side, so all stakes went back." : m.outcome === 1 ? "The price touched the target. Tail takes the Fade pool." : "The price never touched the target. Fade splits the Tail stakes and half the caller's bond."}{drama}</p>}
+        : <p className="state">It was {callText(m)}. {m.refund ? "Nobody took the other side, so all stakes went back." : m.outcome === 1 ? "The price touched the target. Everyone who tailed splits what the faders staked." : "The price never touched the target. Everyone who faded splits the Tail stakes and half the caller's bond."}{drama}</p>}
       {m.second.state > DRAW.none && <Second m={m} />}
       {guess && m.receiptsOk && <p className={right ? "mine up" : "mine"}>{right ? `You cracked it. +${guess.points} points${book.streak > 1 ? `, ${book.streak} in a row` : ""}. ` : `Not cracked. You said ${COINS[+guess.g[0]].symbol} ${guess.g[1] === "1" ? "down" : "up"}. `}<Link to="/stamps">{rank.name}, {book.points} points</Link></p>}
       {m.receiptsOk && (r ? <p className="receipt">{r.ok ? "Receipt checks out: the opened call matches the fingerprint Solana has held since before the first bet." : "Receipt does not match."}</p> : <p className="live"><span className="busy">Checking the receipt against Solana…</span></p>)}
