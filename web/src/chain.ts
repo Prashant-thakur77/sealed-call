@@ -55,10 +55,10 @@ function putMarket(m: Market) {
   set({ full, heads });
 }
 export async function loadMarket(address: string) {
-  const a = await pub.getAccountInfo(new PublicKey(address));
+  let key: PublicKey; try { key = new PublicKey(address); } catch { return false; }
+  const a = await pub.getAccountInfo(key);
   if (!a) return false;
-  putMarket(decodeMarket(new PublicKey(address), a.data));
-  return true;
+  try { putMarket(decodeMarket(key, a.data)); return true; } catch { return false; }
 }
 export async function refreshList() {
   try {
@@ -129,9 +129,14 @@ export async function getPlayMoney(step: Step) {
   await refreshMoney();
 }
 
+const BETS = `sealed-call:bets:${me.publicKey.toBase58()}`;
+/** Calls this browser has bet on, newest first. The bets themselves are on the rollup. */
+export const myBets = (): string[] => { try { return JSON.parse(localStorage.getItem(BETS) ?? "[]"); } catch { return []; } };
+
 export async function back(market: PublicKey, side: number, amount: bigint) {
   const t = performance.now();
   const sig = await send(await rollup(), [await ix.back(me.publicKey, market, side, amount)], [me]);
+  try { localStorage.setItem(BETS, JSON.stringify([...new Set([market.toBase58(), ...myBets()])].slice(0, 60))); } catch { /* not essential */ }
   return { sig, ms: Math.round(performance.now() - t) };
 }
 /** Winnings land in this wallet's balance on the rollup, so make sure there is one first. */

@@ -1,18 +1,19 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { COINS, LONG, PROGRAM_ID, SHORT, minTargetBps, type MarketHead } from "../../client/index.ts";
 import { HOUSE } from "../../client/house.ts";
-import { cashOut, checkReceipt, explorer, getPlayMoney, lamports, me, nameOf, sealCall, secretKey, shortKey, sol, useChain } from "./chain.ts";
-import { pct, price } from "./Envelope.tsx";
-import { Link, Out, Row, Table, errorText, go, isStalled, useNow } from "./ui.tsx";
+import { cashOut, checkReceipt, explorer, getPlayMoney, lamports, loadMarket, me, myBets, nameOf, sealCall, secretKey, shortKey, sol, useChain } from "./chain.ts";
+import { callText, pct, price } from "./Envelope.tsx";
+import { Link, Out, Row, Table, errorText, go, isStalled, paidTo, useNow } from "./ui.tsx";
 import { Replay } from "./Replay.tsx";
 import rules from "../../docs/evidence/rules.json";
 import before from "../../docs/evidence/sidechannel-before.json"; import after from "../../docs/evidence/sidechannel-after.json";
 import attack from "../../docs/evidence/attack.json";
 
-/** Which call to put on the table: one you can still join, else one being watched, else the last one opened. */
+/** Which call to put on the table: one you can still join, else one being watched, else the last one opened.
+ *  A call you bet on stays until you ask for the next one. */
 function pick(list: MarketHead[], t: number, held: string | null, heldSince: number, staked: boolean) {
   const cur = held ? list.find((m) => m.address.toBase58() === held) : undefined;
-  if (cur && !isStalled(cur, t) && ((cur.status < 3 && (staked || cur.status === 0)) || (cur.status === 3 && t - Math.max(cur.settledTs, heldSince) < 14))) return held;
+  if (cur && !isStalled(cur, t) && ((cur.status < 3 && (staked || cur.status === 0)) || (cur.status === 3 && (staked || t - Math.max(cur.settledTs, heldSince) < 14)))) return held;
   const live = list.filter((m) => m.status < 3 && !isStalled(m, t) && m.sealed);
   const open = live.filter((m) => m.status === 0 && m.bellTs - t > 6 && m.bellTs - t < 900).sort((a, b) => a.bellTs - b.bellTs)[0];
   const watch = live.filter((m) => m.status > 0 || m.bellTs - t <= 6).sort((a, b) => a.bellTs + a.horizonSecs - b.bellTs - b.horizonSecs)[0];
@@ -22,9 +23,9 @@ function pick(list: MarketHead[], t: number, held: string | null, heldSince: num
 export function Home() {
   const s = useChain(), t = useNow(1000);
   const list = useMemo(() => [...s.heads.values()].sort((a, b) => b.bellTs - a.bellTs), [s.heads]);
-  const held = useRef<string | null>(null), since = useRef(0);
-  const staked = !!held.current && !!s.full.get(held.current)?.positions.some((p) => p.owner.equals(me.publicKey));
-  const cur = pick(list, t, held.current, since.current, staked);
+  const held = useRef<string | null>(null), since = useRef(0), [left, leave] = useState<string | null>(null);
+  const staked = !!held.current && held.current !== left && !!s.full.get(held.current)?.positions.some((p) => p.owner.equals(me.publicKey));
+  const cur = pick(list, t, held.current === left ? null : held.current, since.current, staked);
   if (cur !== held.current) { held.current = cur; since.current = t; }
   const others = list.filter((m) => m.status < 3 && !isStalled(m, t) && m.address.toBase58() !== cur);
   const done = list.filter((m) => m.status === 3 && m.receiptsOk).slice(0, 12);
@@ -33,7 +34,7 @@ export function Home() {
   return (
     <>
       <section className="band blue">
-        {cur && s.online ? <Table address={cur} headline={headline} /> : s.loaded && !s.online ? <Replay headline={<>{headline}<p className="error">Can't reach the devnet rollup right now. Retrying every 20 seconds.</p></>} /> : (
+        {cur && s.online ? <Table address={cur} headline={headline} onNext={() => leave(cur)} /> : s.loaded && !s.online ? <Replay headline={<>{headline}<p className="error">Can't reach the devnet rollup right now. Retrying every 20 seconds.</p></>} /> : (
           <div className="table"><div className="env-wrap placeholder" /><div className="table-side">{headline}<p>{!s.loaded ? "Finding calls on the rollup…" : s.online ? "No calls on the table right now. Seal the first one." : "Can't reach the rollup. Retrying every 20 seconds."}</p><Link to="/seal" className="cta">Seal a call</Link></div></div>
         )}
       </section>
@@ -193,6 +194,28 @@ export function ReplayPage() {
   return <section className="band blue"><Replay headline={<h1 className="small">One round, start to finish.</h1>} /></section>;
 }
 
+/** Your side of other people's calls. */
+function Bets() {
+  const s = useChain(), [ids] = useState(myBets);
+  useEffect(() => { ids.slice(0, 30).forEach((a) => { if (!s.full.has(a)) loadMarket(a).catch(() => {}); }); }, []);
+  const rows = ids.slice(0, 30).map((a) => s.full.get(a)).filter((m) => !!m).map((m) => ({ m, ...paidTo(m, me.publicKey.toBase58()) })).filter((r) => r.mine.length);
+  const done = rows.filter((r) => r.m.status === 3), net = done.reduce((n, r) => n + r.net, 0n);
+  return (
+    <section className="band pale"><h2>Your bets</h2>
+      {!ids.length ? <p>You haven't bet on a call yet. <Link to="/">See the open one</Link></p> : <>
+        {done.length > 0 && <p>{done.filter((r) => r.net > 0n).length} won of {done.length}, {net < 0n ? "down" : "up"} {sol(net < 0n ? -net : net)} SOL.</p>}
+        <div className="rows">{rows.map(({ m, mine, put, net: n }) => (
+          <Link key={m.address.toBase58()} to={`/call/${m.address.toBase58()}`} className="row">
+            <span className={`dot s${m.status} o${m.outcome}`} aria-hidden="true" />
+            <span className="row-call">{m.status === 3 && m.receiptsOk ? callText(m) : m.status === 3 ? "Refunded" : "Sealed"}</span>
+            <span className="row-who">{mine.map((p) => (p.side ? "Faded" : "Tailed")).join(", ")} {nameOf(m.caller)}</span>
+            <span className="row-pool">{sol(put, 2)} SOL</span>
+            <span className="row-state">{m.status < 3 ? "Still sealed" : n === 0n ? "Even" : `${n > 0n ? "+" : "-"}${sol(n < 0n ? -n : n)}`}</span>
+          </Link>))}</div></>}
+    </section>
+  );
+}
+
 export function CallerPage({ who }: { who: string }) {
   const s = useChain(), t = useNow(1000);
   const list = [...s.heads.values()].filter((m) => m.caller.toBase58() === who).sort((a, b) => b.bellTs - a.bellTs);
@@ -201,6 +224,7 @@ export function CallerPage({ who }: { who: string }) {
     <>
       <section className="band blue"><div className="profile"><div><h1>{nameOf(who)}</h1><p>{HOUSE[who]?.about ?? (who === me.publicKey.toBase58() ? "Your calls. This record can't be edited, by you or by us." : "This record can't be edited, by them or by us.")}</p></div>
         <dl className="figures"><div><dt>Hit</dt><dd>{r?.hit ?? 0}</dd></div><div><dt>Missed</dt><dd>{r?.miss ?? 0}</dd></div><div><dt>Net, SOL</dt><dd>{r ? `${r.net < 0n ? "-" : "+"}${sol(r.net < 0n ? -r.net : r.net, 2)}` : "0"}</dd></div></dl></div></section>
+      {who === me.publicKey.toBase58() && <Bets />}
       <section className="band white"><h2>Every call, including the bad ones</h2>{list.length ? <div className="rows">{list.slice(0, 60).map((m) => <Row key={m.address.toBase58()} m={m} t={t} />)}</div> : <p>No calls yet. {who === me.publicKey.toBase58() && <Link to="/seal">Seal your first</Link>}</p>}</section>
     </>
   );
