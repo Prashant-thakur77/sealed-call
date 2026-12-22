@@ -1,4 +1,5 @@
 import { COINS, LONG, type MarketHead } from "../../client/index.ts";
+import { Postmark, StampArt } from "./Stamps.tsx";
 
 export const clock = (s: number) => { const t = Math.max(0, Math.ceil(s)); return t >= 3600 ? `${Math.floor(t / 3600)}h ${Math.floor((t % 3600) / 60)}m` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 export const price = (p: bigint | number) => { const n = typeof p === "bigint" ? Number(p) / 1e8 : p, d = n > 10_000 ? 0 : n > 1_000 ? 2 : 3; return n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }); };
@@ -17,12 +18,12 @@ export const Tint = ({ id }: { id: string }) => (
 );
 
 const R = 96, C = 2 * Math.PI * R;
-export function Envelope({ m, left, share, from }: { m: MarketHead; left: number; share: number; from: string }) {
+export function Envelope({ m, left, share, from, face, tense }: { m: MarketHead; left: number; share: number; from: string; face?: string; tense?: boolean }) {
   const call = m.receiptsOk ? callText(m) : "", settled = m.status === 3, watching = m.status === 1 || m.status === 2, opened = settled && m.sealed && m.receiptsOk;
   const hit = m.outcome === 1;
   const label = settled ? `Opened: ${opened ? callText(m) : "refunded"}` : watching ? `Sealed call from ${from}, being watched, ${clock(left)} left` : `Sealed call from ${from}, bell in ${clock(left)}`;
   return (
-    <svg className={`env ${opened ? "opened" : settled ? "void" : watching ? "watching" : "sealed"}`} viewBox="0 0 600 545" role="img" aria-label={label}>
+    <svg className={`env ${opened ? "opened" : settled ? "void" : watching ? "watching" : "sealed"}${tense ? " tense" : ""}`} viewBox="0 0 600 545" role="img" aria-label={label}>
       <defs>
         <Tint id="tint" />
         <clipPath id="pocket"><path d="M46 90H554a16 16 0 0 1 16 16V434a16 16 0 0 1-16 16H46a16 16 0 0 1-16-16V106a16 16 0 0 1 16-16Z" /></clipPath>
@@ -46,6 +47,7 @@ export function Envelope({ m, left, share, from }: { m: MarketHead; left: number
           <path d="M30 450 262 262M570 450 338 262" stroke="#d5d9ff" strokeWidth="3" fill="none" />
         </g>
         <g className="flap-front"><path d="M46 90H554q22 2 8 14L314 296q-14 10-28 0L38 104Q24 92 46 90Z" fill="#fff" stroke="#c3c9ff" strokeWidth="3" /></g>
+        {face && <g className="franked"><g transform="translate(476 330) rotate(3) scale(.68)"><StampArt art={face} value={m.mode === 1 ? "FLASH" : "SEALED"} /></g><g color="#0a0f3d" opacity=".8"><Postmark x={452} y={352} turn={-14} /></g></g>}
         {settled ? (
           <g className="stamp" textAnchor="middle"><g transform="translate(300 388) rotate(-5)">
             <rect x="-168" y="-40" width="336" height="80" rx="10" fill={hit ? "#ffd21f" : m.outcome === 3 ? "#e4e7ff" : "#0a0f3d"} />

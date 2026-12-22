@@ -46,6 +46,7 @@ let state: State = { heads: new Map(), full: new Map(), prices: [0, 0, 0], histo
 const subs = new Set<() => void>();
 const set = (p: Partial<State>) => { state = { ...state, ...p }; subs.forEach((f) => f()); };
 export const useChain = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => state);
+export const snapshot = () => state;
 export const now = () => Date.now() / 1000 + state.clockSkew;
 
 function putMarket(m: Market) {

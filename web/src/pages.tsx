@@ -5,11 +5,30 @@ import { cashOut, checkReceipt, explorer, getPlayMoney, lamports, loadMarket, me
 import { callText, pct, price } from "./Envelope.tsx";
 import { Link, Out, Row, Table, errorText, go, isStalled, paidTo, useNow } from "./ui.tsx";
 import { Replay } from "./Replay.tsx";
+import { STAMPS, rankOf, useBook } from "./game.ts";
+import { Postmark, Stamp, faceOf } from "./Stamps.tsx";
 import rules from "../../docs/evidence/rules.json";
 import { bestGuess as leaky, calls as leakyCalls } from "../../docs/evidence/sidechannel-noise.json";
 import { bestGuess as fixed, calls as fixedCalls, shuffledMedian as chance } from "../../docs/evidence/sidechannel-fixed.json";
 import { cases, differentTotals } from "../../docs/evidence/constant-live.json";
 import attack from "../../docs/evidence/attack.json";
+
+/** The last envelopes to open, running past like a sorting belt. The same calls are listed further down. */
+function Belt({ list }: { list: MarketHead[] }) {
+  const done = list.filter((m) => m.status === 3 && m.receiptsOk && m.outcome !== 3).slice(0, 12);
+  if (done.length < 6) return <div className="airmail" />;
+  return <div className="belt" aria-hidden="true"><div>{[0, 1].map((n) => <span key={n}>{done.map((m) => <span key={m.address.toBase58()} className={m.outcome === 1 ? "slip hit" : "slip"}><b>{callText(m)}</b>{m.outcome === 1 ? "Hit" : "Missed"}</span>)}</span>)}</div></div>;
+}
+/** Your free score, with the next thing to aim for. */
+function Score() {
+  const b = useBook(), rank = rankOf(b.points), n = Object.keys(b.stamps).length, next = STAMPS.find((x) => !b.stamps[x.id]);
+  return (
+    <Link to="/stamps" className="score">
+      {next ? <Stamp art={next.id} off /> : <Stamp art="first" />}
+      <span><b>{rank.name}, {b.points} points</b>{n} of {STAMPS.length} stamps.{next ? ` Next: ${next.how[0].toLowerCase()}${next.how.slice(1)}.` : " The whole book."}</span>
+    </Link>
+  );
+}
 
 /** Which call to put on the table: one you can still join, else one being watched, else the last one opened.
  *  A call you bet on stays until you ask for the next one. */
@@ -47,20 +66,21 @@ export function Home() {
           <div className="table"><div className="env-wrap placeholder" /><div className="table-side">{headline}<p>{!s.loaded ? "Finding calls on the rollup…" : s.online ? "No calls on the table right now. Seal the first one." : "Can't reach the rollup. Retrying every 20 seconds."}</p><Link to="/seal" className="cta">Seal a call</Link></div></div>
         )}
       </section>
+      <Belt list={list} />
+      <section className="band pale">
+        <ol className="post-steps">
+          {([["signed", "Seal", "One signature. The call goes to a private rollup, encrypted. Solana keeps only its fingerprint."], ["sides", "Tail or fade", "Say it hits, or say it misses. Nobody can see what it is."], ["bell", "Bell", "An onchain clock takes one price for everyone. Now crack it: work out which call is inside before it opens."], ["open", "Open", "The clock opens the envelope and the winners are paid. If the call missed, a random draw gives one person who tailed their stake back."]] as const).map(([art, b, text], i) => <li key={b}><Stamp art={art} value={`${i + 1} OF 4`} /><div><b>{b}</b><span>{text}</span></div></li>)}
+        </ol>
+      </section>
       <section className="band white">
-        <div className="split">
+        <div className="split why">
           <div>
             <h2>Why seal it?</h2>
             <p>Follow a crypto caller and you buy after they did. By the time the post goes up, you are the one they sell to. In a study of about 36,000 influencer tweets, the tokens they pushed were up 1.83% after a day and down 19% after three months.<sup><Out href="https://www.library.hbs.edu/working-knowledge/when-celebrity-crypto-influencers-rake-in-cash-investors-lose-big">source</Out></sup></p>
             <p>Here the caller locks the coin, the side and the target first, puts their own money on it, and can't edit, delete or cancel. You bet on whether they're right. Everyone gets the same price.</p>
             <p><Link to="/replay">Watch a recorded round</Link></p>
           </div>
-          <ol className="steps">
-            <li><b>Seal</b><span>One signature. The call goes to a private rollup, encrypted. Solana keeps only its fingerprint.</span></li>
-            <li><b>Tail or fade</b><span>Say it hits, or say it misses. Nobody can see what it is.</span></li>
-            <li><b>Bell</b><span>An onchain clock takes one price for everyone.</span></li>
-            <li><b>Open</b><span>The clock opens the envelope and the winners are paid. If the call missed, a random draw gives one person who tailed their stake back.</span></li>
-          </ol>
+          <div className="play-for"><h2>Play for stamps</h2><p>Crack envelopes, win bets, seal calls of your own. Points and stamps are free and live in this browser.</p><Score /></div>
         </div>
       </section>
       <section className="band pale">
@@ -96,7 +116,7 @@ function Callers({ list }: { list: MarketHead[] }) {
   return (
     <div className="callers">
       {rows.map((r) => <Link key={r.who} to={`/caller/${r.who}`} className="caller">
-        <span className="caller-name">{nameOf(r.who)}</span>
+        <Stamp art={faceOf(nameOf(r.who))} value="CALLER" /><span className="caller-name">{nameOf(r.who)}</span>
         <span className="hits" aria-hidden="true"><i style={{ width: `${(r.hit / Math.max(1, r.hit + r.miss)) * 100}%` }} /></span>
         <span className="caller-n">{r.hit} of {r.hit + r.miss} hit</span>
         <span className={r.net >= 0n ? "net up" : "net"}>{r.net >= 0n ? "+" : "-"}{sol(r.net < 0n ? -r.net : r.net, 2)}</span>
@@ -232,7 +252,7 @@ export function CallerPage({ who }: { who: string }) {
   const r = record(list)[0];
   return (
     <>
-      <section className="band blue"><div className="profile"><div><h1>{nameOf(who)}</h1><p>{HOUSE[who]?.about ?? (who === me.publicKey.toBase58() ? "Your calls. This record can't be edited, by you or by us." : "This record can't be edited, by them or by us.")}</p></div>
+      <section className="band blue"><div className="profile"><div className="who-head"><Stamp art={faceOf(nameOf(who))} value="CALLER" /><div><h1>{nameOf(who)}</h1><p>{HOUSE[who]?.about ?? (who === me.publicKey.toBase58() ? "Your calls. This record can't be edited, by you or by us." : "This record can't be edited, by them or by us.")}</p></div></div>
         <dl className="figures"><div><dt>Hit</dt><dd>{r?.hit ?? 0}</dd></div><div><dt>Missed</dt><dd>{r?.miss ?? 0}</dd></div><div><dt>Net, SOL</dt><dd>{r ? `${r.net < 0n ? "-" : "+"}${sol(r.net < 0n ? -r.net : r.net, 2)}` : "0"}</dd></div></dl></div></section>
       {who === me.publicKey.toBase58() && <Bets />}
       <section className="band white"><h2>Every call, including the bad ones</h2>{list.length ? <div className="rows">{list.slice(0, 60).map((m) => <Row key={m.address.toBase58()} m={m} t={t} />)}</div> : <p>No calls yet. {who === me.publicKey.toBase58() && <Link to="/seal">Seal your first</Link>}</p>}</section>
@@ -272,6 +292,7 @@ export function Proof() {
           <li>The caller remembers what they sealed. They can tell people.</li>
           <li>Privacy rests on the rollup's secure hardware (Intel TDX), run by MagicBlock. If that breaks, sealed calls can be read. They still can't be changed: the fingerprint is on Solana.</li>
           <li>Someone rich enough to move SOL, BTC or ETH could push a price to a target. That's why there are no small coins and the smallest target follows volatility.</li>
+          <li>After the bell, when betting is closed, anyone can rule calls out: if a coin passes a target and the envelope stays shut, it wasn't that one. The guessing game is built on it.</li>
           <li>We can still upgrade the program while it's on devnet.</li>
           <li>Devnet only. The house bots are ours and are labelled.</li>
         </ul>
@@ -299,4 +320,24 @@ export function Wallet() {
     </div>
       <dl className="figures"><div><dt>Ready to bet, SOL</dt><dd>{s.vault === null ? "0.00" : sol(s.vault)}</dd></div><div><dt>In your wallet, SOL</dt><dd>{sol(s.wallet)}</dd></div></dl></div></section>
   );
+}
+
+export function StampBook() {
+  const b = useBook(), rank = rankOf(b.points), got = Object.keys(b.stamps).length, share = rank.next ? (b.points - rank.from) / (rank.next[0] - rank.from) : 1;
+  return (
+    <>
+      <section className="band blue"><div className="profile"><div><h1>{rank.name}</h1>
+        <p>{rank.next ? `${rank.next[0] - b.points} points to ${rank.next[1]}. ` : "The top of the post office. "}Crack an envelope early and it's worth up to 100.</p>
+        <div className="rank-bar" role="img" aria-label={`${Math.round(share * 100)}% of the way to the next rank`}><i style={{ width: `${Math.max(2, share * 100)}%` }} /></div>
+        <p><Link to="/" className="cta">Crack the next one</Link></p></div>
+        <dl className="figures"><div><dt>Points</dt><dd>{b.points}</dd></div><div><dt>Cracked</dt><dd>{b.right} of {b.tries}</dd></div><div><dt>Best run</dt><dd>{b.best}</dd></div></dl></div></section>
+      <div className="airmail" />
+      <section className="band pale"><h2>Your stamp book, {got} of {STAMPS.length}</h2>
+        <ul className="album">{STAMPS.map((x) => { const at = b.stamps[x.id]; return <li key={x.id} className={at ? "got" : ""}><div className="slot"><Stamp art={x.id} off={!at} />{at && <svg className="cancel" viewBox="-60 -60 160 120" aria-hidden="true"><Postmark turn={-12} /></svg>}</div><b>{x.name}</b><span>{x.how}</span></li>; })}</ul>
+        <p className="fine">Kept in this browser only. Nothing here is money or an onchain token.</p></section>
+    </>
+  );
+}
+export function Lost() {
+  return <section className="band blue"><div className="table lost"><Stamp art="lost" value="RETURNED" className="big" /><div><h1>Return to sender.</h1><p>There's no page at this address. The envelopes are back at the table.</p><Link to="/" className="cta">Back to the table</Link></div></div></section>;
 }

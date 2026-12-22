@@ -2,8 +2,18 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNo
 import { COINS, DRAW, FADE, TAIL, payoutOf, prizeOf, tailedBy, type Market, type MarketHead } from "../../client/index.ts";
 import { back, checkReceipt, explorer, getPlayMoney, isHouse, lamports, loadMarket, me, nameOf, now, recall, rescue, saveToSolana, sol, tryToRead, useChain, type State } from "./chain.ts";
 import { Envelope, callText, clock, pct, price } from "./Envelope.tsx";
+import { MARGIN, award, closest, furthest, lineOf, lockGuess, rankOf, talk, useBook, worth } from "./game.ts";
+import { play as sound } from "./sound.ts";
+import { Scraps, Stamp, faceOf } from "./Stamps.tsx";
+import { flushSync } from "react-dom";
 
-export const go = (to: string) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); scrollTo(0, 0); };
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** Moves to another page. Where the browser can, the new page folds down over the old one like an envelope flap. */
+export const go = (to: string) => {
+  const move = () => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); scrollTo(0, 0); };
+  if (to === location.pathname || !document.startViewTransition || calm()) return move();
+  document.startViewTransition(() => flushSync(move));
+};
 export function Link({ to, children, className }: { to: string; children: ReactNode; className?: string }) {
   return <a href={to} className={className} onClick={(e: MouseEvent) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); go(to); }}>{children}</a>;
 }
@@ -51,31 +61,31 @@ function Form({ m }: { m: MarketHead }) {
   return <p className="form"><b>{done.filter((x) => x.outcome === 1).length} of {done.length}</b> calls hit so far. Last {Math.min(5, done.length)}: <span className="dots" role="img" aria-label={done.slice(0, 5).map((x) => (x.outcome === 1 ? "hit" : "miss")).join(", ")}>{done.slice(0, 5).map((x) => <i key={x.address.toBase58()} className={x.outcome === 1 ? "yes" : ""} />)}</span></p>;
 }
 
-/** A game for the watching minute: all three coins since the bell, drawn the same way, and a free guess. */
-function Which({ m, address }: { m: Market; address: string }) {
-  const s = useChain(), [guess, setGuess] = useGuess(address);
-  const pts = s.history.filter((h) => h.t >= m.lockTs - 1).slice(-400);
+/** Crack the envelope. It opens the second the target is touched, so a coin that crosses its line while the envelope stays shut wasn't the one. */
+function Crack({ m, address, t }: { m: Market; address: string; t: number }) {
+  const s = useChain(), book = useBook(), mine = book.guesses[address], line = lineOf(m, s.vol), far = furthest(m, s.history), house = isHouse(m.caller);
+  const pts = s.history.filter((h) => h.t >= m.lockTs - 1).slice(-400), now = worth(m, t);
+  const out = COINS.map((_, c) => [0, 1].map((d) => house && !!line && far[c][d] > line[c] * MARGIN)), gone = out.flat().filter(Boolean).length, had = useRef(gone);
+  useEffect(() => { if (gone > had.current) sound("cross"); had.current = gone; }, [gone]);
   return (
-    <div className="which">
+    <div className="crack">
+      <p className="crack-lead">It opens the second its target is touched. If a coin crosses a dashed line and nothing happens, it wasn't that one.</p>
       {COINS.map((c, i) => {
-        const line = pts.map((h) => h.p[i]), from = m.bellPrices[i] / 1e8 || line[0], move = from ? (line.at(-1)! / from - 1) * 100 : 0, wide = Math.max(0.03, ...line.map((v) => Math.abs(v / from - 1) * 100)) * 1.1;
+        const from = m.bellPrices[i] / 1e8 || pts[0]?.p[i], moves = pts.map((h) => (h.p[i] / from - 1) * 1e4), move = moves.at(-1) ?? 0, edge = line?.[i] ?? 0, wide = Math.max(3, edge * 1.35, ...moves.map((v) => Math.abs(v) * 1.08)), y = (v: number) => 24 - (v / wide) * 22;
+        const near = [0, 1].map((d) => edge > 0 && !out[i][d] && (d ? -move : move) > edge * 0.75);
         return (
-          <div className="which-row" key={c.id}>
+          <div className={near[0] || near[1] ? "suspect near" : "suspect"} key={c.id}>
             <b>{c.symbol}</b>
-            <svg viewBox="0 0 200 40" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="200" y1="20" y2="20" /><polyline points={line.map((v, j) => `${((j / Math.max(20, line.length - 1)) * 200).toFixed(1)},${(20 - ((v / from - 1) * 100 / wide) * 18).toFixed(1)}`).join(" ")} /></svg>
-            <span className="which-move">{move >= 0 ? "+" : ""}{move.toFixed(3)}%</span>
-            {[0, 1].map((side) => { const on = guess === `${i}${side}`; return <button key={side} className={on ? "chip on" : "chip"} aria-pressed={on} aria-label={`Guess ${c.symbol} ${side ? "down" : "up"}`} onClick={() => setGuess(`${i}${side}`)}>{side ? "Down" : "Up"}</button>; })}
+            <svg viewBox="0 0 200 48" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="200" y1="24" y2="24" />{edge > 0 && [0, 1].map((d) => <line key={d} className={out[i][d] ? "edge gone" : "edge"} x1="0" x2="200" y1={y(d ? -edge : edge)} y2={y(d ? -edge : edge)} />)}<polyline points={moves.map((v, j) => `${((j / Math.max(20, moves.length - 1)) * 200).toFixed(1)},${y(v).toFixed(1)}`).join(" ")} /></svg>
+            <span className="which-move">{move > -0.05 ? "+" : "-"}{Math.abs(move / 100).toFixed(3)}%</span>
+            {[0, 1].map((d) => { const g = `${i}${d}`, on = mine?.g === g, x = out[i][d]; return <button key={d} className={`chip${on ? " on" : ""}${x ? " struck" : ""}`} disabled={x && !on} aria-pressed={on} aria-label={`${x ? "Ruled out: " : ""}${c.symbol} ${d ? "down" : "up"}`} onClick={() => lockGuess(m, g)}>{d ? "Down" : "Up"}</button>; })}
           </div>
         );
       })}
-      <p className="hint">Guessing is free. All three coins since the bell, from the prices the clock wrote down for everyone.</p>
+      <p className="crack-foot">{mine && out[+mine.g[0]][+mine.g[1]] ? <><b>Your pick is out.</b> Switch now for {now} points.</> : mine ? <><b>{COINS[+mine.g[0]].symbol} {mine.g[1] === "1" ? "down" : "up"} for {mine.points} points.</b> You can switch, for {now}.</> : <><b>Name it now for {now} points.</b> Fewer every second. It's free.</>}</p>
+      {!house && <p className="hint">People can pick bigger targets than the dashed lines, so nothing is crossed out for you on this one.</p>}
     </div>
   );
-}
-function useGuess(address: string): [string, (g: string) => void] {
-  const key = `sealed-call:guess:${address}`, read = () => { try { return sessionStorage.getItem(key) ?? ""; } catch { return ""; } };
-  const [g, set] = useState(read); useEffect(() => set(read()), [address]);
-  return [g, (x) => { set(x); try { sessionStorage.setItem(key, x); } catch { /* not essential */ } }];
 }
 
 export function Share({ address, text, label }: { address: string; text: string; label: string }) {
@@ -84,6 +94,39 @@ export function Share({ address, text, label }: { address: string; text: string;
     try { if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ text, url }); else { await navigator.clipboard.writeText(`${text} ${url}`); setSaid("Link copied"); setTimeout(() => setSaid(""), 2500); } } catch { /* closed the share sheet */ }
   };
   return <><button className="chip" onClick={run}>{said || label}</button><Out href={`https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`}>Post on X</Out></>;
+}
+
+/** Follows one call while it's on screen: plays its sounds, counts down, and holds the verdict back until the envelope has opened. */
+function useDrama(m: Market | undefined, left: number, good: boolean | null) {
+  const last = useRef<{ k: string; status: number } | null>(null), [opening, setOpening] = useState(false), [scraps, setScraps] = useState(0);
+  const k = m?.address.toBase58() ?? "", status = m?.status ?? -1, sec = Math.ceil(left), live = !!m && m.sealed && status >= 0 && status < 3 && sec > 0, tense = live && sec <= 10, result = useRef(good); result.current = good;
+  useEffect(() => { if (tense) sound(status === 0 ? "tick" : "beat"); }, [tense, sec]);
+  useEffect(() => {
+    const was = last.current; last.current = { k, status };
+    if (!was || was.k !== k) { setOpening(false); setScraps(0); return; }
+    if (was.status === 0 && (status === 1 || status === 2)) sound("bell");
+    if (was.status >= 0 && was.status < 3 && status === 3) {
+      setOpening(true); sound("open");
+      const id = setTimeout(() => { setOpening(false); if (result.current !== null) sound(result.current ? "win" : "lose"); if (result.current) setScraps((n) => n + 1); }, calm() ? 0 : 1500);
+      return () => clearTimeout(id);
+    }
+  }, [k, status]);
+  return { tense, opening, scraps };
+}
+
+const RATTLE = ["Something's in there.", "It rattles. That tells you nothing.", "Harder won't help.", "The caller can't open it either.", "Held it up to the light. Nope.", "It says do not bend."];
+/** The envelope you can tilt and shake. Shaking tells you nothing, on purpose. */
+function Handle({ children, sealed, tense }: { children: ReactNode; sealed: boolean; tense: boolean }) {
+  const [n, set] = useState(0), ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!n) return; const id = setTimeout(() => set(0), 2600); return () => clearTimeout(id); }, [n]);
+  const tilt = (e: React.PointerEvent) => { if (e.pointerType !== "mouse" || !ref.current) return; const b = ref.current.getBoundingClientRect(); ref.current.style.setProperty("--ry", `${((e.clientX - b.left) / b.width - 0.5) * 14}deg`); ref.current.style.setProperty("--rx", `${(0.5 - (e.clientY - b.top) / b.height) * 10}deg`); };
+  const rest = () => { ref.current?.style.setProperty("--ry", "0deg"); ref.current?.style.setProperty("--rx", "0deg"); };
+  return (
+    <div className={tense ? "env-wrap tense" : "env-wrap"} ref={ref} onPointerMove={tilt} onPointerLeave={rest}>
+      {sealed ? <button className="env-tap" aria-label="Shake the envelope" onClick={() => { sound("cross"); set((x) => x + 1); }}><span key={n} className={n ? "shaken" : ""}>{children}</span></button> : children}
+      <p className="rattle" role="status">{sealed && n > 0 && <span key={n}>{RATTLE[(n - 1) % RATTLE.length]}</span>}</p>
+    </div>
+  );
 }
 
 /** The table: one envelope, two buttons, and what happened. */
@@ -95,6 +138,10 @@ export function Table({ address, headline, onNext }: { address: string; headline
   // Bring the result into view if the page has been scrolled past it.
   useEffect(() => { if (played && box.current && box.current.getBoundingClientRect().top < 0) box.current.parentElement!.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }, [played, address]);
   const mine = m?.positions.filter((p) => p.owner.equals(me.publicKey)) ?? [];
+  const book = useBook(), took = m ? paidTo(m, me.publicKey.toBase58()) : null, cracked = !!m && m.receiptsOk && book.guesses[address]?.g === `${m.revealedCoin}${m.revealedSide}`;
+  const drama = useDrama(m, m ? phase(m, t).left : 0, !took || (took.put === 0n && !book.guesses[address]) ? null : took.net > 0n || cracked);
+  // Note where the lines are while betting is open, so they match what the caller saw.
+  useEffect(() => { if (m && m.status < 3) lineOf(m, s.vol); }, [address, !m, !s.vol]);
   useEffect(() => { setNote(""); setError(""); }, [address]);
   const play = useCallback(async (side: number, amount: bigint) => {
     if (!m) return;
@@ -103,7 +150,7 @@ export function Table({ address, headline, onNext }: { address: string; headline
       if (!s.vaultOnRollup) await getPlayMoney(setBusy);
       setBusy(side === TAIL ? "Tailing" : "Fading");
       const { ms } = await back(m.address, side, amount);
-      setNote(`You're in. ${side === TAIL ? "Tailed" : "Faded"} ${sol(amount)} SOL in ${ms} ms, no fee.`);
+      sound("stake"); setNote(`You're in. ${side === TAIL ? "Tailed" : "Faded"} ${sol(amount)} SOL in ${ms} ms, no fee.`);
     } catch (e) { setError(errorText(e)); } finally { setBusy(""); }
   }, [m, s.vaultOnRollup]);
 
@@ -116,21 +163,23 @@ export function Table({ address, headline, onNext }: { address: string; headline
   const tailHit = tailAdd + (fadeCut * tailAdd) / (m.tailPool + tailAdd);
   const fadeWin = add + ((tails + m.bond / 2n) * add) / (m.fadePool + add);
   const total = Number(m.tailPool + m.fadePool) || 1;
-  const { won, put, net } = paidTo(m, me.publicKey.toBase58()), over = m.status === 3 && put > 0n;
+  const { won, put, net } = took!, over = m.status === 3 && put > 0n && !drama.opening;
   const guessing = (m.status === 1 || m.status === 2) && !isStalled(m, t) && !ownCall;
   const gain = (back: bigint, put: bigint) => `+${Math.round((Number(back - put) / Number(put)) * 100)}%`;
   const saved = m.outcome === 2 && m.second.state >= DRAW.drawn && m.second.winner.equals(me.publicKey);
   const verdict = net > 0n ? `You won ${sol(net)} SOL.` : net === 0n ? (saved ? "Saved by the draw." : "You broke even.") : `You lost ${sol(-net)} SOL.`, said = net === 0n && saved ? "the draw saved me" : verdict.replace("You", "I").replace(/\.$/, "");
   const paid = mine.every((p) => p.claimed) && !(saved && m.second.state === DRAW.drawn);
   const status = <p className="live" role="status">{busy ? <span className="busy">{busy}…</span> : note}</p>, joining = open && !ownCall;
+  const name = nameOf(m.caller), says = drama.opening ? null : talk(name, m);
   return (
     <div className={over ? "table over" : "table"} ref={box}>
-      <div className="env-wrap"><Envelope m={m} left={left} share={share} from={nameOf(m.caller)} /></div>
+      <Handle sealed={m.sealed && m.status < 3} tense={drama.tense}><Envelope m={m} left={left} share={share} from={name} face={faceOf(name)} tense={drama.tense} />{drama.scraps > 0 && <Scraps key={drama.scraps} />}</Handle>
       <div className="table-side">
-        {over ? <><h1 className={net > 0n || (saved && net === 0n) ? "verdict-won" : ""}>{verdict}</h1><p className="who">{ownCall ? `Your call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.` : `You ${mine[0].side === TAIL ? "tailed" : "faded"}, and the call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.`} {won === 0n ? "" : paid ? `${sol(won)} is back in your balance.` : `Paying ${sol(won)} into your balance…`}</p></> : guessing ? <><h1 className="small">Which one is in the envelope?</h1><Which m={m} address={address} /></> : headline}
+        {drama.opening ? <h1 className="opening">It's opening…</h1> : over ? <><h1 className={net > 0n || (saved && net === 0n) ? "verdict-won" : ""}>{verdict}</h1><p className="who">{ownCall ? `Your call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.` : `You ${mine[0].side === TAIL ? "tailed" : "faded"}, and the call ${m.outcome === 1 ? "hit" : m.outcome === 2 ? "missed" : "was refunded"}.`} {won === 0n ? "" : paid ? `${sol(won)} is back in your balance.` : `Paying ${sol(won)} into your balance…`}</p></> : guessing ? <><h1 className="small">Crack the envelope.</h1><Crack m={m} address={address} t={t} /></> : headline}
         {over && <div className="chips after">{onNext ? <button className="cta" onClick={onNext}>Next call</button> : <Link to="/" className="cta">Next call</Link>}<Share address={address} label="Share this envelope" text={`${ownCall ? "I sealed" : mine[0].side === TAIL ? "I tailed" : "I faded"} a call nobody could read. It was ${callText(m)}, and ${said}${net === 0n ? "" : " of devnet play money"}.`} /></div>}
+        <div className="caller-card"><Stamp art={faceOf(name)} value="CALLER" /><div>{says && <p className="says" key={says}>{says}</p>}
         <p className="who">Called by <Link to={`/caller/${m.caller.toBase58()}`}>{ownCall ? "you" : nameOf(m.caller)}</Link>{isHouse(m.caller) && !/bot$/.test(nameOf(m.caller)) ? " (bot)" : ""}, with {sol(m.bond)} SOL of {ownCall ? "your" : "their"} own on it.</p>
-        {!ownCall && <Form m={m} />}
+        {!ownCall && <Form m={m} />}</div></div>
         <div className="pools" aria-label="Money on each side">
           <div className="pool-bar"><i style={{ width: `${(Number(m.tailPool) / total) * 100}%` }} /></div>
           <div className="pool-key"><span><b>{sol(m.tailPool)}</b> says it hits</span><span><b>{sol(m.fadePool)}</b> says it misses</span></div>
@@ -159,11 +208,11 @@ export function Table({ address, headline, onNext }: { address: string; headline
         {(m.status === 1 || m.status === 2) && ownCall && my && m.bellPrices[my.coin] > 0 && <PriceLine m={m} coin={my.coin} side={my.side} bps={my.targetBps} live />}
         {open && ownCall && <div className="chips"><Share address={address} label="Copy the link" text="I sealed a crypto call. Nobody can read it until it settles, and I can't change it. Tail me or fade me:" /></div>}
         {m.status === 0 && left <= 0 && !isStalled(m, t) && <p className="state">The bell is ringing…</p>}
-        {(m.status === 1 || m.status === 2) && <p className="state">Everyone got the same price at the bell. The clock checks the target every second. If it's touched, the envelope opens early.</p>}
+        {(m.status === 1 || m.status === 2) && ownCall && <p className="state">The clock checks your target every second. If it's touched, the envelope opens early.</p>}
 
         {isStalled(m, t) && <p className="state">This call's clock stopped. <button className="text" onClick={() => rescue(m.address).catch((e) => setError(errorText(e)))}>Refund everyone</button></p>}
         {mine.length > 0 && m.status < 3 && !ownCall && <p className="mine">Your stake: {mine.map((p) => `${p.side === TAIL ? "Tail" : "Fade"} ${sol(p.amount)}`).join(", ")} SOL</p>}
-        {m.status === 3 && <Result m={m} address={address} />}
+        {m.status === 3 && !drama.opening && <Result m={m} address={address} />}
         {!joining && status}
         {error && <p className="error" role="alert">{error}</p>}
         <Snoop m={m} />
@@ -173,15 +222,17 @@ export function Table({ address, headline, onNext }: { address: string; headline
 }
 
 function Result({ m, address }: { m: Market; address: string }) {
-  const [guess] = useGuess(address), right = guess === `${m.revealedCoin}${m.revealedSide}`;
+  const book = useBook(), s = useChain(), guess = book.guesses[address], right = guess?.g === `${m.revealedCoin}${m.revealedSide}`, rank = rankOf(book.points);
+  const [near] = useState(() => (m.receiptsOk ? closest(m, s.history) : null)), spare = m.bellTs + m.horizonSecs - m.endTs;
+  const drama = m.outcome === 1 && spare > 0 ? ` ${spare <= 5 ? `Only ${spare}` : spare} ${spare === 1 ? "second" : "seconds"} to spare.` : m.outcome === 2 && near !== null && near < 1 ? (near >= 0.75 ? ` So close: the price got ${Math.floor(near * 100)}% of the way.` : near < 0.1 ? " It never got going." : ` The price got ${Math.floor(near * 100)}% of the way.`) : "";
   const [r, set] = useState<Awaited<ReturnType<typeof checkReceipt>> | null>(null), [saved, setSaved] = useState("");
   useEffect(() => { set(null); if (m.receiptsOk) checkReceipt(m).then(set).catch(() => {}); }, [m.address.toBase58()]);
   return (
     <div className="result">
       {m.outcome === 3 ? <p className="state">No fair result, so everyone got their stake back.</p>
-        : <p className="state">It was {callText(m)}. {m.refund ? "Nobody took the other side, so all stakes went back." : m.outcome === 1 ? "The price touched the target. Tail takes the Fade pool." : "The price never touched the target. Fade splits the Tail stakes and half the caller's bond."}</p>}
+        : <p className="state">It was {callText(m)}. {m.refund ? "Nobody took the other side, so all stakes went back." : m.outcome === 1 ? "The price touched the target. Tail takes the Fade pool." : "The price never touched the target. Fade splits the Tail stakes and half the caller's bond."}{drama}</p>}
       {m.second.state > DRAW.none && <Second m={m} />}
-      {guess && m.receiptsOk && <p className={right ? "mine up" : "mine"}>{right ? "You guessed it." : `Your guess was wrong: you said ${COINS[+guess[0]].symbol} ${guess[1] === "1" ? "down" : "up"}.`}</p>}
+      {guess && m.receiptsOk && <p className={right ? "mine up" : "mine"}>{right ? `You cracked it. +${guess.points} points${book.streak > 1 ? `, ${book.streak} in a row` : ""}. ` : `Not cracked. You said ${COINS[+guess.g[0]].symbol} ${guess.g[1] === "1" ? "down" : "up"}. `}<Link to="/stamps">{rank.name}, {book.points} points</Link></p>}
       {m.receiptsOk && (r ? <p className="receipt">{r.ok ? "Receipt checks out: the opened call matches the fingerprint Solana has held since before the first bet." : "Receipt does not match."}</p> : <p className="live"><span className="busy">Checking the receipt against Solana…</span></p>)}
       {m.receiptsOk && <PriceLine m={m} coin={m.revealedCoin} side={m.revealedSide} bps={m.revealedTargetBps} />}
       <p className="links">
@@ -222,7 +273,7 @@ function PriceLine({ m, coin, side, bps, live }: { m: Market; coin: number; side
 export function Snoop({ m }: { m: MarketHead }) {
   const [r, set] = useState<Awaited<ReturnType<typeof tryToRead>> | null>(null), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   useEffect(() => { set(null); setErr(""); }, [m.address.toBase58(), m.status === 3]);
-  const run = () => { setBusy(true); setErr(""); tryToRead(m.call).then(set).catch((e) => setErr(errorText(e))).finally(() => setBusy(false)); };
+  const run = () => { setBusy(true); setErr(""); tryToRead(m.call).then((x) => { set(x); if (x.hidden) award("nosy"); }).catch((e) => setErr(errorText(e))).finally(() => setBusy(false)); };
   return (
     <div className="snoop">
       <button className="text" disabled={busy} onClick={run}>{busy ? "Asking the network…" : m.status === 3 ? "Read the opened call from the network" : "Try to read the sealed call"}</button>
