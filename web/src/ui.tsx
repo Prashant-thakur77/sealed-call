@@ -21,9 +21,10 @@ export const Out = ({ href, children }: { href: string; children: ReactNode }) =
 export function useNow(every = 250) { const [t, set] = useState(now()); useEffect(() => { const i = setInterval(() => set(now()), every); return () => clearInterval(i); }, [every]); return t; }
 export const errorText = (e: unknown) => {
   const m = String((e as Error)?.message ?? e);
-  const code = m.match(/custom program error: 0x([0-9a-f]+)/i)?.[1];
+  const hex = m.match(/custom program error: 0x([0-9a-f]+)/i)?.[1], code = hex ? parseInt(hex, 16) : +(m.match(/"Custom":\s*(\d+)/)?.[1] ?? 0);
   const known: Record<number, string> = { 6007: "Betting has closed on this call.", 6008: "The bell has already rung.", 6014: "That's more than your balance. Pick a smaller stake.", 6016: "This call is full.", 6021: "No Tail room left. Followers can tail up to half the caller's bond.", 6005: "The target is too small for this coin right now. Raise it a little." };
-  if (code && known[parseInt(code, 16)]) return known[parseInt(code, 16)];
+  if (known[code]) return known[code];
+  if (code || /InstructionError|Simulation failed/i.test(m)) return "The network turned that down. Nothing was taken. Try again.";
   if (/failed to fetch|networkerror/i.test(m)) return "Can't reach the devnet. Check your connection and try again.";
   return m.length > 180 ? `${m.slice(0, 180)}…` : m;
 };
@@ -143,15 +144,16 @@ export function Table({ address, headline, onNext }: { address: string; headline
   // Note where the lines are while betting is open, so they match what the caller saw.
   useEffect(() => { if (m && m.status < 3) lineOf(m, s.vol); }, [address, !m, !s.vol]);
   useEffect(() => { setNote(""); setError(""); }, [address]);
+  const sending = useRef(false); // a double tap must not send two bets
   const play = useCallback(async (side: number, amount: bigint) => {
-    if (!m) return;
-    setError(""); setNote("");
+    if (!m || sending.current) return;
+    sending.current = true; setError(""); setNote(""); setBusy("Getting ready");
     try {
       if (!s.vaultOnRollup) await getPlayMoney(setBusy);
       setBusy(side === TAIL ? "Tailing" : "Fading");
       const { ms } = await back(m.address, side, amount);
       sound("stake"); setNote(`You're in. ${side === TAIL ? "Tailed" : "Faded"} ${sol(amount)} SOL in ${ms} ms, no fee.`);
-    } catch (e) { setError(errorText(e)); } finally { setBusy(""); }
+    } catch (e) { setError(errorText(e)); } finally { sending.current = false; setBusy(""); }
   }, [m, s.vaultOnRollup]);
 
   if (!m && missing) return <div className="table"><div className="env-wrap placeholder" /><div className="table-side"><h1 className="small">There's no call at this address.</h1><p>The link may be cut short, or the call was made on an older version.</p><Link to="/" className="cta">See the open call</Link></div></div>;

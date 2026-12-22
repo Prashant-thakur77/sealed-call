@@ -167,14 +167,16 @@ export function Seal() {
   const [steps, setSteps] = useState<string[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const min = s.vol ? minTargetBps(s.vol, coin, MODES[mode].horizon) : 8, target = Math.max(min + 1, Math.round(min * mult));
   const p = s.prices[coin], goal = p * (1 + ((side === LONG ? 1 : -1) * target) / 10_000);
+  const running = useRef(false);
   const run = async () => {
-    setBusy(true); setError(""); setSteps([]);
+    if (running.current) return;
+    running.current = true; setBusy(true); setError(""); setSteps([]);
     const add = (x: string) => setSteps((v) => [...v, x]);
     try {
       const m = MODES[mode];
       const address = await sealCall({ coin, side, targetBps: target, bond: lamports(bond), bellSecs: m.bell, horizonSecs: m.horizon, mode: mode === 0 ? 1 : 0 }, add);
       go(`/call/${address}`);
-    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    } catch (e) { setError(errorText(e)); } finally { running.current = false; setBusy(false); }
   };
   return (
     <section className="band blue">
@@ -305,7 +307,8 @@ export function Proof() {
 export function Wallet() {
   const s = useChain();
   const [step, setStep] = useState(""), [error, setError] = useState(""), [tx, setTx] = useState(""), [key, setKey] = useState(false);
-  const act = async (f: () => Promise<unknown>) => { setError(""); setTx(""); try { const r = await f(); if (typeof r === "string") setTx(r); } catch (e) { setError(errorText(e)); } finally { setStep(""); } };
+  const acting = useRef(false);
+  const act = async (f: () => Promise<unknown>) => { if (acting.current) return; acting.current = true; setError(""); setTx(""); try { const r = await f(); if (typeof r === "string") setTx(r); } catch (e) { setError(errorText(e)); } finally { acting.current = false; setStep(""); } };
   return (
     <section className="band blue"><div className="profile"><div><h1>Your play money</h1>
       <p>A throwaway devnet wallet that lives in this browser. Address <Out href={explorer("address", me.publicKey.toBase58())}>{shortKey(me.publicKey)}</Out>.</p>
