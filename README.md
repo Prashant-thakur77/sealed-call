@@ -81,7 +81,7 @@ You need Node 22 or later. The site talks to the live devnet program, so there i
 
 ```bash
 npm install
-npm run dev        # the site, on localhost:5173
+npm run dev        # the site, on localhost:5199
 npm run verify     # recheck every settled call against Solana
 npm test           # figures in the docs against the saved runs
 npm run test:program
