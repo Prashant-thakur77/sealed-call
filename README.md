@@ -46,7 +46,7 @@ Followers can tail at most half of the caller's bond, and the second chance neve
 
 After the bell there is a second, free game: work out which call is inside before it opens.
 
-The envelope opens the second its target is touched. So if BTC climbs past the line where a "BTC up" call would have hit, and the envelope stays shut, it can't be "BTC up". The site crosses it out. Six suspects, sixty seconds, and a right answer is worth more the earlier you give it.
+The envelope opens the second its target is touched. So if BTC climbs past the line where a "BTC up" call would have hit, holds there for five seconds, and the envelope is still shut, it can't be "BTC up". The site crosses it out. Six suspects, sixty seconds, and a right answer is worth more the earlier you give it.
 
 It only works because the seal is real and nobody can stop the clock. It uses nothing but public prices, and it starts after betting has closed.
 

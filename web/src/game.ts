@@ -56,15 +56,15 @@ export function lineOf(m: MarketHead, vol: State["vol"]): number[] | null {
   if (!lines.has(k) && vol) { const v = isHouse(m.caller) ? { ...vol, varBps2: vol.varBps2.map((x) => x * 1.06) } : vol; lines.set(k, [0, 1, 2].map((c) => minTargetBps(v, c, m.horizonSecs))); }
   return lines.get(k) ?? null;
 }
-/** How far past the line a coin must go, and stay for three samples, before it's crossed out. Leaves room for volatility read a little late. */
-export const MARGIN = 1.25;
-/** Furthest each coin has moved each way since the bell, in bps, counting only moves that lasted three samples: [coin][up, down]. */
+/** How far past the line a coin must go, and how many seconds it must stay there, before it's crossed out. Leaves room for volatility read a little late and for the second or two the clock needs to open the envelope. */
+export const MARGIN = 1.25, HOLD = 5;
+/** Furthest each coin has moved each way since the bell, in bps, counting only moves that lasted HOLD samples: [coin][up, down]. */
 export function furthest(m: Market, history: Sample[]) {
   const pts = history.filter((h) => h.t >= m.lockTs), out = [[0, 0], [0, 0], [0, 0]];
   for (let c = 0; c < 3; c++) {
     const from = m.bellPrices[c] / 1e8; if (!from) continue;
     const v = pts.map((h) => (h.p[c] / from - 1) * 1e4);
-    for (let i = 2; i < v.length; i++) { const run = v.slice(i - 2, i + 1); out[c][0] = Math.max(out[c][0], Math.min(...run)); out[c][1] = Math.max(out[c][1], -Math.max(...run)); }
+    for (let i = HOLD - 1; i < v.length; i++) { const run = v.slice(i - HOLD + 1, i + 1); out[c][0] = Math.max(out[c][0], Math.min(...run)); out[c][1] = Math.max(out[c][1], -Math.max(...run)); }
   }
   return out;
 }
