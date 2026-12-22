@@ -1,0 +1,131 @@
+{
+  "at": "2026-12-22T00:30:08.474Z",
+  "calls": 12,
+  "up": 2,
+  "down": 10,
+  "guessBySmallest": 0.25,
+  "guessByMean": 0.5,
+  "medianSpread": 13720,
+  "rows": [
+    {
+      "market": "ANe8HTGRt97gDhYZ7Gguud2SSUnDertER67jsJnoQTnh",
+      "coin": "BTC",
+      "side": "down",
+      "ticks": 59,
+      "shift": 2419,
+      "meanShift": 3111.3,
+      "spread": 13300,
+      "sd": 3972.8
+    },
+    {
+      "market": "6WxfZkAbzxR6bXxQp6LrFz69bjbzYoTFNPWP1wk6XAQ9",
+      "coin": "SOL",
+      "side": "up",
+      "ticks": 29,
+      "shift": 3133,
+      "meanShift": 1352.9,
+      "spread": 12152,
+      "sd": 3877.5
+    },
+    {
+      "market": "E97QWTjvtBEEWNeqaR2Jp7ghTzrTE2xjoW2b2N9hzff5",
+      "coin": "ETH",
+      "side": "down",
+      "ticks": 29,
+      "shift": 1457,
+      "meanShift": 1332,
+      "spread": 13664,
+      "sd": 4166.6
+    },
+    {
+      "market": "Bo9otvYaJjyjhyh1Ur7SSA84TVP2K21GENbCdvzH1mQY",
+      "coin": "BTC",
+      "side": "down",
+      "ticks": 29,
+      "shift": 2719,
+      "meanShift": 699.6,
+      "spread": 11674,
+      "sd": 3040.3
+    },
+    {
+      "market": "5xSyhLxGYUQvKze6qzp5E9iZKAfUJHku7kvrXomjfzbM",
+      "coin": "BTC",
+      "side": "down",
+      "ticks": 43,
+      "shift": 1655,
+      "meanShift": 893.1,
+      "spread": 13006,
+      "sd": 4353
+    },
+    {
+      "market": "9drPJAzcGxyiqLZEv4e8VEq1m7RaBSypzutgqn1mt4fH",
+      "coin": "BTC",
+      "side": "down",
+      "ticks": 59,
+      "shift": 1631,
+      "meanShift": 2086.1,
+      "spread": 14189,
+      "sd": 4389.8
+    },
+    {
+      "market": "5Mvv7BpYWnap9hYmnXjAKai7TTbf2ARotECGGuqu3rBW",
+      "coin": "BTC",
+      "side": "down",
+      "ticks": 59,
+      "shift": 2136,
+      "meanShift": 2595.3,
+      "spread": 14196,
+      "sd": 4256.8
+    },
+    {
+      "market": "DiCHZTxLAJPxxSNoHF5yY8yaSVPw1YkBAzYtyH5vfDUa",
+      "coin": "ETH",
+      "side": "down",
+      "ticks": 59,
+      "shift": 1958,
+      "meanShift": 1471.5,
+      "spread": 13748,
+      "sd": 4383.6
+    },
+    {
+      "market": "HcgD8RJpezCeBbQuYFNBUzyqPrNFapVo61bmakeNnH6z",
+      "coin": "SOL",
+      "side": "down",
+      "ticks": 59,
+      "shift": 2178,
+      "meanShift": 1817.9,
+      "spread": 13972,
+      "sd": 4214.4
+    },
+    {
+      "market": "14mKcfCYDcubzKLKxQQC3E8yBjL933FPS3M1FvYQvPBC",
+      "coin": "ETH",
+      "side": "up",
+      "ticks": 59,
+      "shift": 1892,
+      "meanShift": 1711.2,
+      "spread": 14018,
+      "sd": 4122.7
+    },
+    {
+      "market": "9amxnoeJFifgh8RyowNwmj5ryB1sFwboCiVk7pNvNQgW",
+      "coin": "ETH",
+      "side": "down",
+      "ticks": 29,
+      "shift": 8430,
+      "meanShift": 2349,
+      "spread": 12152,
+      "sd": 3469
+    },
+    {
+      "market": "C4fye7K2vaa6XNKektZAwngEtaXqaJ7i1wZWPLaaxsPW",
+      "coin": "SOL",
+      "side": "down",
+      "ticks": 25,
+      "shift": 2094,
+      "meanShift": 760.1,
+      "spread": 13720,
+      "sd": 4449.3
+    }
+  ]
+}

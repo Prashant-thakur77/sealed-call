@@ -43,7 +43,7 @@ export function Home() {
             <p>Here the caller locks the coin, the side and the target first, puts their own money on it, and can't edit, delete or cancel. You bet on whether they're right. Everyone gets the same price, at the same second.</p>
           </div>
           <ol className="steps">
-            <li><b>Seal</b><span>The call goes into a private rollup. Solana keeps only its fingerprint.</span></li>
+            <li><b>Seal</b><span>One signature. The call goes to a private rollup, encrypted. Solana keeps only its fingerprint.</span></li>
             <li><b>Tail or fade</b><span>Say it hits, or say it misses. Nobody can see what it is.</span></li>
             <li><b>Bell</b><span>An onchain clock takes one price for everyone.</span></li>
             <li><b>Open</b><span>The clock opens the envelope and the winners are paid. No one can refuse.</span></li>
@@ -215,7 +215,7 @@ export function Proof() {
         <button className="cta" onClick={run} disabled={busy || !done.length}>{busy ? "Checking…" : `Check the last ${Math.min(20, done.length)} calls`}</button>
         {res && <p className="receipt" role="status">{res.ok} of {res.n} receipts match Solana.</p>}
         <h2 className="gap">Moves the program refused</h2>
-        <table><thead><tr><th>Attempt</th><th>Answer</th></tr></thead><tbody>{rules.results.map((r) => <tr key={r.attempt}><td>{r.attempt}</td><td>{/^[A-Z]\w+$/.test(r.reason) ? r.reason.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() : "refused"}</td></tr>)}</tbody></table>
+        <table><thead><tr><th>Attempt</th><th>Answer</th></tr></thead><tbody>{rules.results.map((r) => <tr key={r.attempt}><td>{r.attempt[0].toUpperCase() + r.attempt.slice(1)}</td><td>{/^[A-Z]\w+$/.test(r.reason) ? r.reason.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^(.)(.*)$/, (_, a, b) => a + b.toLowerCase()) : "Refused"}</td></tr>)}</tbody></table>
       </div><div>
         <h2>Who can see what</h2>
         <table className="stack"><thead><tr><th>While sealed</th><th>Coin, side, target</th><th>Pools, clock</th></tr></thead><tbody>

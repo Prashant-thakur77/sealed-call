@@ -1,6 +1,9 @@
 import { BorshAccountsCoder, type Idl, Program, AnchorProvider } from "@coral-xyz/anchor";
 import BN from "bn.js";
 import bs58 from "bs58";
+import nacl from "tweetnacl";
+import { blake2b } from "@noble/hashes/blake2.js";
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { Connection, Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import idlJson from "./idl.json";
 
@@ -50,6 +53,15 @@ export async function commitmentOf(c: CallFields): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
 }
 
+const fieldBytes = (c: CallFields) => { const b = new Uint8Array(38); b[0] = c.coin; b[1] = c.side; b.set(u32le(c.targetBps), 2); b.set(c.salt, 6); return b; };
+/** Sealed box to an Ed25519 key: a one-time sender key, then the ciphertext. Only the enclave can open it. */
+export function encryptTo(recipient: PublicKey, plaintext: Uint8Array): Uint8Array {
+  const to = ed25519.utils.toMontgomery(recipient.toBytes()), eph = nacl.box.keyPair();
+  const both = new Uint8Array(64); both.set(eph.publicKey); both.set(to, 32);
+  const boxed = nacl.box(plaintext, blake2b(both, { dkLen: nacl.box.nonceLength }), to, eph.secretKey);
+  const out = new Uint8Array(32 + boxed.length); out.set(eph.publicKey); out.set(boxed, 32); return out;
+}
+
 export interface Position { owner: PublicKey; side: number; amount: bigint; claimed: boolean }
 export interface Market {
   address: PublicKey; call: PublicKey; caller: PublicKey; id: bigint; commitment: Uint8Array; mode: number;
@@ -78,6 +90,8 @@ export function decodeMarket(address: PublicKey, data: Uint8Array): Market {
 export function decodeCall(data: Uint8Array) {
   return norm(coder.decode("Call", Buffer.from(data))) as { caller: PublicKey; sealed: boolean; coin: number; side: number; targetBps: number; salt: Uint8Array; entryPrice: bigint; exitPrice: bigint; commitment: Uint8Array };
 }
+/** The fingerprint inside a call account, wherever it is stored: Solana keeps it readable from the first moment. */
+export const fingerprintIn = (callData: Uint8Array) => callData.subarray(48, 80);
 export function decodeVolbook(data: Uint8Array) {
   return norm(coder.decode("VolBook", Buffer.from(data))) as { mX10: number; samples: number; lastTs: number; lastPrice: number[]; varBps2: number[]; crank: PublicKey };
 }
@@ -110,12 +124,14 @@ function head(address: PublicKey, data: Uint8Array): MarketHead {
   const { positions: _, ...rest } = decodeMarket(address, buf);
   return { ...rest, backers: new DataView(data.buffer, data.byteOffset).getUint32(POSITIONS_OFFSET, true) - 1 };
 }
+/** Calls made before the current money rules went live (22 Dec 2026) were test runs and are left out. */
+export const RULES_SINCE = 1797898088;
 /** Every market on the rollup without its positions (public, no login needed). */
 export async function listMarkets(conn: Connection, status?: number): Promise<MarketHead[]> {
   const filters = [{ memcmp: { offset: 0, bytes: bs58.encode(MARKET_DISCRIMINATOR) } }];
   if (status !== undefined) filters.push({ memcmp: { offset: MARKET_STATUS_OFFSET, bytes: bs58.encode([status]) } });
   const rows = await conn.getProgramAccounts(PROGRAM_ID, { filters, dataSlice: { offset: 0, length: POSITIONS_OFFSET + 4 } });
-  return rows.map((r) => head(r.pubkey, r.account.data)).sort((a, b) => b.bellTs - a.bellTs);
+  return rows.map((r) => head(r.pubkey, r.account.data)).filter((m) => m.createdTs > RULES_SINCE).sort((a, b) => b.bellTs - a.bellTs);
 }
 
 /** Price from a Lazer feed account on the rollup. The exponent is -8 for every feed. */
@@ -150,6 +166,9 @@ export const ix = {
   delegateCall: (caller: PublicKey, id: bigint) => m().delegateCall(new BN(id.toString())).accountsPartial({ caller, call: callPda(caller, id) }).remainingAccounts(validatorMeta).instruction(),
   delegateMarket: (caller: PublicKey, id: bigint) => { const call = callPda(caller, id); return m().delegateMarket().accountsPartial({ caller, call, market: marketPda(call) }).remainingAccounts(validatorMeta).instruction(); },
   seal: (caller: PublicKey, id: bigint, c: CallFields) => { const call = callPda(caller, id); return m().seal(c.coin, c.side, c.targetBps, Array.from(c.salt)).accountsPartial({ caller, call, market: marketPda(call), volbook: volbookPda(), permission: permissionPda(call) }).instruction(); },
+  /** Moves the call into the rollup, seals it there with encrypted fields and starts its clock. */
+  sealAndDelegate: (caller: PublicKey, id: bigint, c: CallFields, seed: Uint8Array, slots = TICK_SLOTS) =>
+    m().sealAndDelegate(new BN(id.toString()), Buffer.from(encryptTo(TEE_VALIDATOR, fieldBytes(c))), Array.from(seed), new BN(slots)).accountsPartial({ caller, call: callPda(caller, id) }).remainingAccounts(validatorMeta).instruction(),
   startCrank: (caller: PublicKey, id: bigint, seed: Uint8Array, slots = TICK_SLOTS) => { const market = marketPda(callPda(caller, id)); return m().startCrank(Array.from(seed), new BN(slots)).accountsPartial({ caller, market, crank: crankPda(market, seed) }).instruction(); },
   back: (owner: PublicKey, market: PublicKey, side: number, lamports: bigint) => m().back(side, new BN(lamports.toString())).accountsPartial({ owner, vault: vaultPda(owner), market }).instruction(),
   rescue: (anyone: PublicKey, market: PublicKey) => m().rescue().accountsPartial({ anyone, market }).instruction(),

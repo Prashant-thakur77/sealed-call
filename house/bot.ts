@@ -34,13 +34,12 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
     let coin = move.reduce((b, v, i) => (Math.abs(v) > Math.abs(move[b]) ? i : b), 0), side: number = move[coin] >= 0 ? LONG : SHORT;
     if (who === kp.contrarian) side = side === LONG ? SHORT : LONG;
     if (who === kp.coinflip) { coin = Math.floor(Math.random() * 3); side = Math.random() < 0.5 ? LONG : SHORT; }
-    const targetBps = Math.ceil(minTargetBps(vb, coin, HORIZON) * (1 + Math.random() * 0.25));
+    const targetBps = Math.ceil(minTargetBps(vb, coin, HORIZON) * (1.05 + Math.random() * 0.25));
     const fields = { coin, side, targetBps, salt: crypto.getRandomValues(new Uint8Array(32)) }, id = BigInt(Date.now()), call = callPda(who.publicKey, id), market = marketPda(call);
-    await send(base, [await ix.createCall(who.publicKey, { id, commitment: await commitmentOf(fields), bond: BigInt(BOND), bellSecs: BELL, horizonSecs: HORIZON, mode: 1 }), await ix.delegateCall(who.publicKey, id), await ix.delegateMarket(who.publicKey, id)], [who]);
-    for (let i = 0; i < 40 && !(await Promise.all([er.getAccountInfo(market), er.getAccountInfo(call)])).every((a) => a?.owner.equals(PROGRAM_ID)); i++) await sleep(400);
-    const c = await as(who);
-    await send(c, [await ix.seal(who.publicKey, id, fields)], [who]);
-    await send(c, [await ix.startCrank(who.publicKey, id, crypto.getRandomValues(new Uint8Array(32)))], [who]);
+    const seed = crypto.getRandomValues(new Uint8Array(32));
+    await send(base, [await ix.createCall(who.publicKey, { id, commitment: await commitmentOf(fields), bond: BigInt(BOND), bellSecs: BELL, horizonSecs: HORIZON, mode: 1 }), await ix.delegateMarket(who.publicKey, id), await ix.sealAndDelegate(who.publicKey, id, fields, seed)], [who]);
+    // Reading the market makes the rollup pick it up and run the attached seal.
+    for (let i = 0; i < 40; i++) { const a = await er.getAccountInfo(market); if (a?.owner.equals(PROGRAM_ID) && decodeMarket(market, a.data).sealed) break; await sleep(300); }
     log("sealed", market.toBase58(), "t+", (await clock()) - t);
   }
 

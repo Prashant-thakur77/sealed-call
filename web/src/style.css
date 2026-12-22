@@ -26,8 +26,8 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8p
 .blue { background: var(--blue); color: #fff; } .white { background: var(--paper); } .pale { background: var(--pale); }
 main > .blue:only-child { min-height: calc(100vh - 150px); }
 .split { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 40px clamp(32px, 6vw, 96px); }
-.links { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: .6em; }
-.text { background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: .18em; min-height: 32px; font-weight: 600; }
+.links { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 22px; margin-top: .6em; } footer .links { margin: 0; }
+.text { background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: .18em; font-weight: 600; line-height: 2; }
 
 /* the table */
 .table { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: clamp(20px, 4vw, 72px); align-items: center; }

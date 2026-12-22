@@ -17,7 +17,12 @@ use ephemeral_rollups_sdk::access_control::structs::{
 };
 use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral};
 use ephemeral_rollups_sdk::consts::{EPHEMERAL_VAULT_ID, MAGIC_PROGRAM_ID, PERMISSION_PROGRAM_ID};
-use ephemeral_rollups_sdk::cpi::DelegateConfig;
+use ephemeral_rollups_sdk::cpi::{delegate_account_with_actions, DelegateAccounts, DelegateConfig};
+use ephemeral_rollups_sdk::dlp_api::args::{
+    MaybeEncryptedAccountMeta, MaybeEncryptedInstruction, MaybeEncryptedIxData, MaybeEncryptedPubkey,
+    PostDelegationActions,
+};
+use ephemeral_rollups_sdk::dlp_api::compact::AccountMeta as CompactMeta;
 use ephemeral_rollups_sdk::crank::hydra::{
     ephemeral as hydra_cpi, find_ephemeral_crank_pda, require_hydra_crank, CreateArgs,
 };
@@ -192,6 +197,72 @@ pub mod sealed_call {
             &ctx.accounts.caller,
             &[CALL_SEED, caller.as_ref(), &id.to_le_bytes()],
             DelegateConfig { validator: ctx.remaining_accounts.first().map(|a| a.key()), ..Default::default() },
+        )?;
+        Ok(())
+    }
+
+    /// Move the call into the private rollup and seal it there, in one Solana instruction.
+    /// The coin, side, target and salt travel encrypted to the enclave's key; the rollup decrypts
+    /// them, runs `seal`, then starts the clock. Nothing readable ever touches Solana.
+    pub fn seal_and_delegate(ctx: Context<SealAndDelegate>, id: u64, encrypted_fields: Vec<u8>, seed: [u8; 32], interval_slots: u64) -> Result<()> {
+        // 38 bytes of fields plus 48 bytes of encryption overhead.
+        require!(encrypted_fields.len() == 38 + 48, SealedCallError::CommitmentMismatch);
+        let caller = ctx.accounts.caller.key();
+        let call = ctx.accounts.call.key();
+        let (market, _) = Pubkey::find_program_address(&[MARKET_SEED, call.as_ref()], &crate::ID);
+        let (volbook, _) = Pubkey::find_program_address(&[VOLBOOK_SEED], &crate::ID);
+        let (permission, _) = Pubkey::find_program_address(&[PERMISSION_SEED, call.as_ref()], &PERMISSION_PROGRAM_ID);
+        let (crank, _) = find_ephemeral_crank_pda(&market.to_bytes(), &seed);
+
+        // Key table: the caller (signer) is 0, the rest follow in this order.
+        let table: [[u8; 32]; 10] = [
+            crate::ID.to_bytes(), call.to_bytes(), market.to_bytes(), volbook.to_bytes(), permission.to_bytes(),
+            PERMISSION_PROGRAM_ID.to_bytes(), EPHEMERAL_VAULT_ID.to_bytes(), MAGIC_PROGRAM_ID.to_bytes(),
+            crank.to_bytes(), hydra_api::ephemeral::ID.to_bytes(),
+        ];
+        const PROGRAM: u8 = 1; const CALL: u8 = 2; const MARKET: u8 = 3; const VOLBOOK: u8 = 4; const PERMISSION: u8 = 5;
+        const PERMISSION_PROGRAM: u8 = 6; const RENT_VAULT: u8 = 7; const MAGIC: u8 = 8; const CRANK: u8 = 9; const HYDRA: u8 = 10;
+        let w = |i: u8| MaybeEncryptedAccountMeta::ClearText(CompactMeta::new(i, false));
+        let ro = |i: u8| MaybeEncryptedAccountMeta::ClearText(CompactMeta::new_readonly(i, false));
+        let signer = || MaybeEncryptedAccountMeta::ClearText(CompactMeta::new_readonly(0, true));
+        let actions = PostDelegationActions {
+            inserted_signers: 0,
+            inserted_non_signers: 0,
+            signers: vec![caller.to_bytes()],
+            non_signers: table.into_iter().map(MaybeEncryptedPubkey::ClearText).collect(),
+            instructions: vec![
+                MaybeEncryptedInstruction {
+                    program_id: PROGRAM,
+                    accounts: vec![signer(), w(CALL), w(MARKET), ro(VOLBOOK), w(PERMISSION), ro(PERMISSION_PROGRAM), w(RENT_VAULT), ro(MAGIC)],
+                    data: MaybeEncryptedIxData { prefix: crate::instruction::Seal::DISCRIMINATOR.to_vec(), suffix: encrypted_fields.into() },
+                },
+                MaybeEncryptedInstruction {
+                    program_id: PROGRAM,
+                    accounts: vec![signer(), w(MARKET), w(CRANK), w(RENT_VAULT), ro(MAGIC), ro(HYDRA)],
+                    data: MaybeEncryptedIxData {
+                        prefix: anchor_lang::InstructionData::data(&crate::instruction::StartCrank { seed, interval_slots }),
+                        suffix: vec![].into(),
+                    },
+                },
+            ],
+        };
+        let payer = ctx.accounts.caller.to_account_info();
+        let pda = ctx.accounts.call.to_account_info();
+        delegate_account_with_actions(
+            DelegateAccounts {
+                payer: &payer,
+                pda: &pda,
+                owner_program: &ctx.accounts.owner_program,
+                buffer: &ctx.accounts.buffer_call,
+                delegation_record: &ctx.accounts.delegation_record_call,
+                delegation_metadata: &ctx.accounts.delegation_metadata_call,
+                delegation_program: &ctx.accounts.delegation_program,
+                system_program: &ctx.accounts.system_program,
+            },
+            &[CALL_SEED, caller.as_ref(), &id.to_le_bytes()],
+            DelegateConfig { validator: ctx.remaining_accounts.first().map(|a| a.key()), ..Default::default() },
+            actions,
+            &[&payer],
         )?;
         Ok(())
     }
@@ -932,6 +1003,17 @@ pub struct DelegateCall<'info> {
 
 #[delegate]
 #[derive(Accounts)]
+#[instruction(id: u64)]
+pub struct SealAndDelegate<'info> {
+    #[account(mut)]
+    pub caller: Signer<'info>,
+    /// CHECK: the call PDA
+    #[account(mut, del, seeds = [CALL_SEED, caller.key().as_ref(), &id.to_le_bytes()], bump)]
+    pub call: UncheckedAccount<'info>,
+}
+
+#[delegate]
+#[derive(Accounts)]
 pub struct DelegateMarket<'info> {
     pub caller: Signer<'info>,
     /// CHECK: the call PDA (only its address is used)
@@ -961,7 +1043,6 @@ pub struct DelegateVolbook<'info> {
 
 #[derive(Accounts)]
 pub struct Seal<'info> {
-    #[account(mut)]
     pub caller: Signer<'info>,
     #[account(mut, seeds = [CALL_SEED, caller.key().as_ref(), &call.id.to_le_bytes()], bump = call.bump, has_one = caller)]
     pub call: Account<'info, Call>,

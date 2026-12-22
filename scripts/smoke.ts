@@ -1,5 +1,5 @@
 // One full call on devnet: seal, tail, fade, bell, watch, reveal, claim, cash out.
-import { Connection, Keypair, LAMPORTS_PER_SOL } from "@solana/web3.js";
+import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { writeFileSync } from "node:fs";
 import { COINS, FADE, LONG, OUTCOME, TAIL, TEE_RPC, callPda, commitmentOf, decodeCall, decodeMarket, decodeVolbook, ix, marketPda, minTargetBps, send, vaultPda, volbookPda } from "../client/index.ts";
 import { base, fund, sleep, tee, waitFor } from "./lib.ts";
@@ -21,24 +21,16 @@ const horizonSecs = 30;
 const fields = { coin: 0, side: LONG, targetBps: minTargetBps(vb, 0, horizonSecs), salt: crypto.getRandomValues(new Uint8Array(32)) };
 const call = callPda(caller.publicKey, id), market = marketPda(call);
 sigs.create = await send(base, [
-  await ix.createCall(caller.publicKey, { id, commitment: await commitmentOf(fields), bond: BigInt(0.02 * LAMPORTS_PER_SOL), bellSecs: 45, horizonSecs, mode: 1 }),
-  await ix.delegateCall(caller.publicKey, id), await ix.delegateMarket(caller.publicKey, id)], [caller]);
-log("created on Solana", sigs.create);
-await waitFor("market on rollup", () => erC.getAccountInfo(market));
-await waitFor("call on rollup", () => erC.getAccountInfo(call));
-log("on rollup", market.toBase58());
-sigs.seal = await send(erC, [await ix.seal(caller.publicKey, id, fields)], [caller]);
-log("sealed", sigs.seal);
-sigs.crank = await send(erC, [await ix.startCrank(caller.publicKey, id, crypto.getRandomValues(new Uint8Array(32)))], [caller]);
-log("crank", sigs.crank);
+  await ix.createCall(caller.publicKey, { id, commitment: await commitmentOf(fields), bond: BigInt(0.04 * LAMPORTS_PER_SOL), bellSecs: 40, horizonSecs, mode: 1 }),
+  await ix.delegateMarket(caller.publicKey, id), await ix.sealAndDelegate(caller.publicKey, id, fields, crypto.getRandomValues(new Uint8Array(32)))], [caller]);
+log("created, encrypted and moved with one signature", sigs.create);
+await waitFor("sealed with its clock running", async () => { const a = await erC.getAccountInfo(market); if (!a) return false; const m = decodeMarket(market, a.data); return m.sealed && !m.crank.equals(PublicKey.default); });
+log("sealed on the rollup", market.toBase58());
 
 const anon = new Connection(TEE_RPC, "confirmed");
 const peek = async (c: Connection) => { try { const a = await c.getAccountInfo(call); return a ? `READ ${a.data.length} bytes: ${JSON.stringify(decodeCall(a.data).coin)}` : "null"; } catch (e) { return `denied: ${(e as Error).message.slice(0, 140)}`; } };
 const denial = { anon: await peek(anon), stranger: await peek(erS), caller: await peek(erC) };
 log("read sealed call", denial);
-const peekTx = async (c: Connection) => { try { const t = await c.getTransaction(sigs.seal, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }); return t ? `READ logs=${t.meta?.logMessages?.length} ixs=${JSON.stringify(t.transaction.message).length}` : "null"; } catch (e) { return `denied: ${(e as Error).message.slice(0, 140)}`; } };
-log("read seal tx", { anon: await peekTx(anon), stranger: await peekTx(erS), caller: await peekTx(erC) });
-
 for (const [n, e, w, s] of [["tail", erT, tailer, TAIL], ["fade", erF, fader, FADE]] as const) {
   const t = Date.now(); sigs[n] = await send(e, [await ix.back(w.publicKey, market, s, BigInt(0.01 * LAMPORTS_PER_SOL))], [w]); log(n, `${sigs[n]} (${Date.now() - t} ms)`);
 }

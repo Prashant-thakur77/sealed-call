@@ -3,7 +3,7 @@ import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { useSyncExternalStore } from "react";
 import {
-  BASE_RPC, COINS, MARKET_DISCRIMINATOR, PROGRAM_ID, TEE_RPC, callPda, commitmentOf, decodeCall, decodeMarket, decodePrice, decodeVolbook, ix, listMarkets, marketPda,
+  BASE_RPC, COINS, MARKET_DISCRIMINATOR, PROGRAM_ID, TEE_RPC, callPda, commitmentOf, decodeMarket, decodePrice, decodeVolbook, fingerprintIn, ix, listMarkets, marketPda,
   send, teeToken, vaultPda, volbookPda, type CallFields, type Market, type MarketHead,
 } from "../../client/index.ts";
 import { HOUSE } from "../../client/house.ts";
@@ -79,6 +79,7 @@ export async function refreshMoney() {
 const VAULT_RENT = 1_176_240; // upper bound for a 41-byte account; the program checks the real rent
 const spendable = (l: number) => BigInt(Math.max(0, l - VAULT_RENT));
 
+export const refreshVol = () => pub.getAccountInfo(volbookPda()).then((a) => a && set({ vol: decodeVolbook(a.data) })).catch(() => {});
 let started = false;
 export function start() {
   if (started) return; started = true;
@@ -86,7 +87,7 @@ export function start() {
   pub.getAccountInfo(clock).then((a) => { if (a) set({ clockSkew: Number(new DataView(a.data.buffer, a.data.byteOffset).getBigInt64(32, true)) + 0.5 - Date.now() / 1000 }); }).catch(() => {});
   refreshList(); refreshMoney();
   setInterval(refreshList, 20_000);
-  pub.getAccountInfo(volbookPda()).then((a) => a && set({ vol: decodeVolbook(a.data) })).catch(() => {});
+  refreshVol(); setInterval(refreshVol, 30_000);
   pub.onProgramAccountChange(PROGRAM_ID, ({ accountId, accountInfo }) => { try { putMarket(decodeMarket(accountId, accountInfo.data)); } catch { /* not a market */ } },
     { commitment: "confirmed", filters: [{ memcmp: { offset: 0, bytes: bs58.encode(MARKET_DISCRIMINATOR) } }] });
   pub.onAccountChange(vaultPda(me.publicKey), (a) => { if (state.vaultOnRollup) set({ vault: spendable(a.lamports) }); });
@@ -142,20 +143,24 @@ export async function sealCall(c: NewCall, step: Step): Promise<string> {
   const fields: CallFields = { ...c, salt: crypto.getRandomValues(new Uint8Array(32)) };
   const id = BigInt(Date.now()), call = callPda(me.publicKey, id), market = marketPda(call);
   if (state.wallet < c.bond + lamports(0.05)) { step("Asking the devnet faucet for 1 SOL"); await base.requestAirdrop(me.publicKey, LAMPORTS_PER_SOL).catch(() => {}); await until("The faucet", async () => BigInt(await base.getBalance(me.publicKey)) >= c.bond + lamports(0.03)); }
-  step("Writing the fingerprint to Solana");
-  const create = await send(base, [await ix.createCall(me.publicKey, { ...c, id, commitment: await commitmentOf(fields) }), await ix.delegateCall(me.publicKey, id), await ix.delegateMarket(me.publicKey, id)], [me]);
-  step("Moving the envelope into the private rollup");
-  await until("The rollup", async () => (await Promise.all([pub.getAccountInfo(market), pub.getAccountInfo(call)])).every((a) => a?.owner.equals(PROGRAM_ID)));
-  step("Sealing it. After this, not even you can read it back");
-  const conn = await rollup();
-  const seal = await send(conn, [await ix.seal(me.publicKey, id, fields)], [me]);
-  step("Starting the clock");
-  await send(conn, [await ix.startCrank(me.publicKey, id, crypto.getRandomValues(new Uint8Array(32)))], [me]);
-  remember(market.toBase58(), { coin: c.coin, side: c.side, targetBps: c.targetBps, create, seal });
-  await loadMarket(market.toBase58()); refreshMoney();
+  step("Encrypting your call to the rollup's enclave");
+  const seed = crypto.getRandomValues(new Uint8Array(32));
+  const ixs = [
+    await ix.createCall(me.publicKey, { ...c, id, commitment: await commitmentOf(fields) }),
+    await ix.delegateMarket(me.publicKey, id), await ix.sealAndDelegate(me.publicKey, id, fields, seed),
+  ];
+  step("Signing once, on Solana");
+  const create = await send(base, ixs, [me]);
+  step("Sealed inside the rollup. After this, not even you can read it back");
+  let ready = false;
+  await until("Sealing", async () => { await loadMarket(market.toBase58()); const m = state.full.get(market.toBase58()); return (ready = !!m?.sealed && !m.crank.equals(PublicKey.default)); }, 20_000)
+    .catch(() => { throw new Error("The rollup didn't accept this call, so nobody can bet on it. Your bond comes back from the call's page a few minutes after its bell."); });
+  if (!ready) return market.toBase58();
+  remember(market.toBase58(), { coin: c.coin, side: c.side, targetBps: c.targetBps, create });
+  refreshMoney();
   return market.toBase58();
 }
-export interface MyCall { coin: number; side: number; targetBps: number; create: string; seal: string }
+export interface MyCall { coin: number; side: number; targetBps: number; create: string }
 const remember = (market: string, c: MyCall) => { try { localStorage.setItem(`sealed-call:${market}`, JSON.stringify(c)); } catch { /* not essential */ } };
 export const recall = (market: string): MyCall | null => { try { return JSON.parse(localStorage.getItem(`sealed-call:${market}`) ?? "null"); } catch { return null; } };
 
@@ -181,7 +186,7 @@ export async function tryToRead(call: PublicKey) {
   const signedIn = (await rollup()).rpcEndpoint;
   const [rollupRaw, mineRaw, solanaRaw] = await Promise.all([ask(TEE_RPC), ask(signedIn), ask(BASE_RPC)]);
   let commitment = "", readable = false;
-  try { const c = decodeCall(Uint8Array.from(atob(solanaRaw.result.value.data[0]), (x) => x.charCodeAt(0))); commitment = hex(c.commitment); readable = c.sealed; } catch { /* account not found on Solana */ }
+  try { const d = Uint8Array.from(atob(solanaRaw.result.value.data[0]), (x) => x.charCodeAt(0)); commitment = hex(fingerprintIn(d)); readable = d[80] === 1; } catch { /* account not found on Solana */ }
   const show = (r: { result?: { value: unknown } }) => JSON.stringify(r.result ? { value: r.result.value } : r).slice(0, 160);
   return { request: `getAccountInfo("${call.toBase58()}")`, rollup: show(rollupRaw), mine: show(mineRaw), hidden: rollupRaw.result?.value === null && mineRaw.result?.value === null, commitment, solanaHasCall: readable };
 }
@@ -191,6 +196,6 @@ export const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padSta
 export async function checkReceipt(m: MarketHead) {
   const computed = hex(await commitmentOf({ coin: m.revealedCoin, side: m.revealedSide, targetBps: m.revealedTargetBps, salt: m.revealedSalt }));
   const onSolana = await base.getAccountInfo(m.call);
-  const stored = onSolana ? hex(decodeCall(onSolana.data).commitment) : null;
+  const stored = onSolana ? hex(fingerprintIn(onSolana.data)) : null;
   return { computed, stored, ok: computed === stored && computed === hex(m.commitment) };
 }

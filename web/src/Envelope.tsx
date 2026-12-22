@@ -1,7 +1,7 @@
 import { COINS, LONG, type MarketHead } from "../../client/index.ts";
 
 export const clock = (s: number) => { const t = Math.max(0, Math.ceil(s)); return t >= 3600 ? `${Math.floor(t / 3600)}h ${Math.floor((t % 3600) / 60)}m` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
-export const price = (p: bigint | number) => { const n = typeof p === "bigint" ? Number(p) / 1e8 : p, d = n > 10_000 ? 0 : n > 1_000 ? 1 : 3; return n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }); };
+export const price = (p: bigint | number) => { const n = typeof p === "bigint" ? Number(p) / 1e8 : p, d = n > 10_000 ? 0 : n > 1_000 ? 2 : 3; return n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }); };
 export const pct = (bps: number) => `${(bps / 100).toFixed(2)}%`;
 export const callText = (m: MarketHead) => `${COINS[m.revealedCoin].symbol} ${m.revealedSide === LONG ? "up" : "down"} ${pct(m.revealedTargetBps)}`;
 
@@ -18,8 +18,8 @@ export const Tint = ({ id }: { id: string }) => (
 
 const R = 96, C = 2 * Math.PI * R;
 export function Envelope({ m, left, share, from }: { m: MarketHead; left: number; share: number; from: string }) {
-  const settled = m.status === 3, watching = m.status === 1 || m.status === 2, opened = settled && m.sealed && m.receiptsOk;
-  const hit = m.outcome === 1, up = m.revealedSide === LONG;
+  const call = m.receiptsOk ? callText(m) : "", settled = m.status === 3, watching = m.status === 1 || m.status === 2, opened = settled && m.sealed && m.receiptsOk;
+  const hit = m.outcome === 1;
   const label = settled ? `Opened: ${opened ? callText(m) : "refunded"}` : watching ? `Sealed call from ${from}, being watched, ${clock(left)} left` : `Sealed call from ${from}, bell in ${clock(left)}`;
   return (
     <svg className={`env ${opened ? "opened" : settled ? "void" : watching ? "watching" : "sealed"}`} viewBox="0 0 600 545" role="img" aria-label={label}>
@@ -35,7 +35,7 @@ export function Envelope({ m, left, share, from }: { m: MarketHead; left: number
           <rect x="66" y="112" width="468" height="318" rx="6" fill="#fff" stroke="#c9ceff" strokeWidth="2" />
           {opened && (
             <g className="letter-ink" textAnchor="middle">
-              <text x="300" y="186" className="big">{COINS[m.revealedCoin].symbol} {up ? "up" : "down"} {pct(m.revealedTargetBps)}</text>
+              <text x="300" y="186" className="big" style={{ fontSize: Math.min(56, 660 / call.length) }}>{call}</text>
               <text x="300" y="228" className="mid">{price(m.entryPrice)} at the bell, {price(m.exitPrice)} at the end</text>
             </g>
           )}
