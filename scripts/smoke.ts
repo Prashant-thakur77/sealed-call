@@ -1,7 +1,7 @@
 // One full call on devnet: seal, tail, fade, bell, watch, reveal, claim, cash out.
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
 import { writeFileSync } from "node:fs";
-import { COINS, FADE, LONG, OUTCOME, TAIL, TEE_RPC, callPda, commitmentOf, decodeCall, decodeMarket, decodeVolbook, ix, marketPda, minTargetBps, send, vaultPda, volbookPda } from "../client/index.ts";
+import { COINS, DRAW, FADE, LONG, OUTCOME, TAIL, TEE_RPC, callPda, commitmentOf, decodeCall, decodeMarket, decodeVolbook, drawnTailer, ix, marketPda, minTargetBps, send, vaultPda, volbookPda } from "../client/index.ts";
 import { base, fund, sleep, tee, waitFor } from "./lib.ts";
 
 const t0 = Date.now();
@@ -18,7 +18,7 @@ log("vaults delegated", "ok");
 const id = BigInt(Date.now());
 const vb = decodeVolbook((await erC.getAccountInfo(volbookPda()))!.data);
 const horizonSecs = 30;
-const fields = { coin: 0, side: LONG, targetBps: minTargetBps(vb, 0, horizonSecs), salt: crypto.getRandomValues(new Uint8Array(32)) };
+const fields = { coin: 0, side: LONG, targetBps: process.argv.includes("--miss") ? 300 : minTargetBps(vb, 0, horizonSecs), salt: crypto.getRandomValues(new Uint8Array(32)) };
 const call = callPda(caller.publicKey, id), market = marketPda(call);
 sigs.create = await send(base, [
   await ix.createCall(caller.publicKey, { id, commitment: await commitmentOf(fields), bond: BigInt(0.04 * LAMPORTS_PER_SOL), bellSecs: 40, horizonSecs, mode: 1 }),
@@ -46,6 +46,15 @@ const bal = async (w: Keypair) => (await anon.getAccountInfo(vaultPda(w.publicKe
 for (const [n, e, w] of [["caller", erC, caller], ["tailer", erT, tailer], ["fader", erF, fader]] as const) {
   const b = await bal(w); sigs[`claim_${n}`] = await send(e, [await ix.claim(w.publicKey, market)], [w]); log(`claim ${n}`, (await bal(w)) - b);
 }
+let secondChance: Record<string, unknown> | null = null;
+const read = async () => decodeMarket(market, (await anon.getAccountInfo(market))!.data);
+if ((await read()).second.state === DRAW.ready) {
+  const t = Date.now(); sigs.askDraw = await send(erF, [await ix.askDraw(fader.publicKey, market)], [fader]);
+  const m = await waitFor("the VRF answer", async () => { const x = await read(); return x.second.state === DRAW.drawn && x; }, 60_000, 100);
+  const b = await bal(tailer); sigs.claimSecondChance = await send(erT, [await ix.claimSecondChance(tailer.publicKey, market)], [tailer]);
+  secondChance = { msToDrawn: Date.now() - t, winner: m.second.winner.toBase58(), matchesRandomness: drawnTailer(m.positions, m.second.randomness)?.equals(m.second.winner), paid: (await bal(tailer)) - b };
+  log("second chance", secondChance);
+}
 sigs.record = await send(erC, [await ix.commitRecord(caller.publicKey, market, call)], [caller]).catch((e) => `FAILED ${e.message}`);
 log("record", sigs.record);
 const winner = settled.outcome === 1 ? tailer : fader, erW = settled.outcome === 1 ? erT : erF;
@@ -53,5 +62,5 @@ sigs.cashOut = await send(erW, [await ix.cashOut(winner.publicKey)], [winner]);
 await waitFor("vault back on Solana", async () => (await base.getAccountInfo(vaultPda(winner.publicKey)))?.owner.toBase58().startsWith("Cz5c"), 90_000, 1000);
 sigs.withdraw = await send(base, [await ix.withdraw(winner.publicKey)], [winner]);
 log("withdrawn on Solana", sigs.withdraw);
-writeFileSync("docs/evidence/smoke.json", JSON.stringify({ at: new Date().toISOString(), market: market.toBase58(), call: call.toBase58(), denial, sigs, outcome: OUTCOME[settled.outcome], receiptsOk: settled.receiptsOk }, null, 2));
+writeFileSync("docs/evidence/smoke.json", JSON.stringify({ at: new Date().toISOString(), market: market.toBase58(), call: call.toBase58(), denial, sigs, outcome: OUTCOME[settled.outcome], receiptsOk: settled.receiptsOk, secondChance }, null, 2));
 await sleep(100);

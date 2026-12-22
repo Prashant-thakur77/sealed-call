@@ -21,7 +21,7 @@ anchor-debug = []
 
 [dependencies]
 anchor-lang = { version = "=1.0.2", features = ["init-if-needed"] }
-ephemeral-rollups-sdk = { version = "=0.18.3", features = ["anchor", "access-control", "crank"] }
+ephemeral-rollups-sdk = { version = "=0.18.3", features = ["anchor", "access-control", "crank", "vrf"] }
 hydra-api = "0.2"
 solana-sha256-hasher = "3.1"
 

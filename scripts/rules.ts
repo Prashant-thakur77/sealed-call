@@ -50,6 +50,12 @@ await attempt("run the tick by hand, not from the crank", async () => {
 await attempt("force a refund while the market is live", async () => send(erF, [await ix.rescue(fan.publicKey, market)], [fan]));
 await attempt("take the house pot", async () => send(erF, [await ix.drawPot(fan.publicKey)], [fan]));
 await attempt("claim before settlement", async () => send(erF, [await ix.claim(fan.publicKey, market)], [fan]));
+await attempt("ask for a second-chance draw on a live call", async () => send(erF, [await ix.askDraw(fan.publicKey, market)], [fan]));
+await attempt("answer the draw yourself instead of the VRF", async () => {
+  const i = await (program.methods as any).finishDraw(Array(32).fill(7)).accountsPartial({ market }).instruction();
+  i.keys.find((k: { pubkey: PublicKey; isSigner: boolean }) => k.isSigner)!.pubkey = fan.publicKey; return send(erF, [i], [fan]);
+});
+await attempt("collect a second chance you were not drawn for", async () => send(erF, [await ix.claimSecondChance(fan.publicKey, market)], [fan]));
 await send(erF, [await ix.back(fan.publicKey, market, TAIL, BigInt(0.01 * SOL))], [fan]);
 console.log("accepted | tail exactly half the caller's bond (allowed)");
 await waitFor("bell", async () => decodeMarket(market, (await erF.getAccountInfo(market))!.data).status >= 1, 90_000);

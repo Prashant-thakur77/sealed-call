@@ -15,7 +15,7 @@ use ephemeral_rollups_sdk::access_control::instructions::{
 use ephemeral_rollups_sdk::access_control::structs::{
     EphemeralMembersArgs, EphemeralPermission, PERMISSION_SEED,
 };
-use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral};
+use ephemeral_rollups_sdk::anchor::{commit, delegate, ephemeral, vrf, vrf_callback};
 use ephemeral_rollups_sdk::consts::{EPHEMERAL_VAULT_ID, MAGIC_PROGRAM_ID, PERMISSION_PROGRAM_ID};
 use ephemeral_rollups_sdk::cpi::{delegate_account_with_actions, DelegateAccounts, DelegateConfig};
 use ephemeral_rollups_sdk::dlp_api::args::{
@@ -26,6 +26,9 @@ use ephemeral_rollups_sdk::dlp_api::compact::AccountMeta as CompactMeta;
 use ephemeral_rollups_sdk::crank::hydra::{
     ephemeral as hydra_cpi, find_ephemeral_crank_pda, require_hydra_crank, CreateArgs,
 };
+use ephemeral_rollups_sdk::vrf::consts::DEFAULT_EPHEMERAL_QUEUE;
+use ephemeral_rollups_sdk::vrf::instructions::{create_request_randomness_ix_const, RequestRandomnessParams};
+use ephemeral_rollups_sdk::vrf::types::SerializableAccountMeta;
 use ephemeral_rollups_sdk::ephem::MagicIntentBundleBuilder;
 use ephemeral_rollups_sdk::ephemeral_accounts::rent as ephemeral_rent;
 use hydra_api::instruction::{SchedMeta, ScheduledIx};
@@ -49,6 +52,11 @@ pub const FEEDS: [Pubkey; 3] = [
     pubkey!("5vaYr1hpv8yrSpu8w3K95x22byYxUJCCNCSYJtqVWPvG"),
 ];
 pub const COINS: usize = 3;
+/// Only these keys can set up the shared accounts. Change them before you deploy your own copy.
+pub const VOLBOOK_ADMIN: Pubkey = pubkey!("7532aXQwg3m5dyCuLfWKUiaVod1LCUnhhUhaHppTeUTg");
+pub const POT_ADMIN: Pubkey = pubkey!("uxAQt7QuYw59RQ1gLK6V2srD8m9CX2w5jHihpjfjkZi");
+/// Ask for the second-chance draw again if no answer came back in this many seconds.
+pub const REDRAW_AFTER: i64 = 60;
 pub const INSTRUCTIONS_ID: Pubkey = pubkey!("Sysvar1nstructions1111111111111111111111111");
 /// Maximum age of an upstream price, in seconds.
 pub const MAX_PRICE_AGE: i64 = 10;
@@ -553,7 +561,10 @@ pub mod sealed_call {
                 market.caller_cut = market.fade_pool * CALLER_CUT_PCT / 100;
             }
             if market.outcome == outcome::EXPIRED && !market.refund {
-                let penalty = penalty_of(market.bond);
+                // Part of the penalty stays here as a second chance for one of the people who tailed.
+                let prize = prize_of(market.bond, tail_followers(market));
+                let penalty = penalty_of(market.bond) - prize;
+                market.second = SecondChance { prize, state: if prize > 0 { draw::READY } else { draw::NONE }, ..Default::default() };
                 move_lamports(&market.to_account_info(), &ctx.accounts.pot.to_account_info(), penalty)?;
                 ctx.accounts.pot.total = ctx.accounts.pot.total.saturating_add(penalty);
             }
@@ -615,6 +626,55 @@ pub mod sealed_call {
             move_lamports(&market.to_account_info(), &ctx.accounts.vault.to_account_info(), total)?;
         }
         emit!(Claimed { market: market.key(), owner, amount: total });
+        Ok(())
+    }
+
+    /// After a miss, ask MagicBlock's VRF to draw one of the tailers. Anyone can ask; nobody can choose.
+    pub fn ask_draw(ctx: Context<AskDraw>) -> Result<()> {
+        let clock = Clock::get()?;
+        let key = ctx.accounts.market.key();
+        let second = &mut ctx.accounts.market.second;
+        let waited = second.state == draw::ASKED && clock.unix_timestamp > second.asked_ts + REDRAW_AFTER;
+        require!(second.state == draw::READY || waited, SealedCallError::NoDraw);
+        second.state = draw::ASKED;
+        second.asked_ts = clock.unix_timestamp;
+        ctx.accounts.market.exit(&crate::ID)?;
+        let ix = create_request_randomness_ix_const(
+            RequestRandomnessParams {
+                payer: ctx.accounts.payer.key(),
+                oracle_queue: ctx.accounts.oracle_queue.key(),
+                callback_program_id: crate::ID,
+                callback_discriminator: crate::instruction::FinishDraw::DISCRIMINATOR.to_vec(),
+                caller_seed: hashv(&[b"second-chance".as_slice(), key.as_ref(), &clock.slot.to_le_bytes()]).to_bytes(),
+                accounts_metas: Some(vec![SerializableAccountMeta { pubkey: key, is_signer: false, is_writable: true }]),
+                ..Default::default()
+            },
+            ctx.accounts.program_identity.key(),
+        );
+        ctx.accounts.invoke_signed_vrf(&ctx.accounts.payer.to_account_info(), &ix)?;
+        Ok(())
+    }
+
+    /// VRF only: the proof has been checked, so this randomness picks the tailer.
+    pub fn finish_draw(ctx: Context<FinishDraw>, randomness: [u8; 32]) -> Result<()> {
+        let market = &mut ctx.accounts.market;
+        require!(market.second.state == draw::ASKED, SealedCallError::NoDraw);
+        let winner = drawn_tailer(&market.positions, &randomness).ok_or(SealedCallError::NoDraw)?;
+        market.second.state = draw::DRAWN;
+        market.second.winner = winner;
+        market.second.randomness = randomness;
+        emit!(SecondChanceDrawn { market: market.key(), winner, prize: market.second.prize });
+        Ok(())
+    }
+
+    /// The drawn tailer collects the prize.
+    pub fn claim_second_chance(ctx: Context<Claim>) -> Result<()> {
+        let market = &mut ctx.accounts.market;
+        require!(market.second.state == draw::DRAWN && market.second.winner == ctx.accounts.owner.key(), SealedCallError::NothingToClaim);
+        market.second.state = draw::PAID;
+        let prize = market.second.prize;
+        move_lamports(&market.to_account_info(), &ctx.accounts.vault.to_account_info(), prize)?;
+        emit!(Claimed { market: market.key(), owner: ctx.accounts.owner.key(), amount: prize });
         Ok(())
     }
 
@@ -736,8 +796,28 @@ fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()
 /// Everything staked on Tail apart from the caller's bond.
 fn tail_followers(m: &Market) -> u64 { m.tail_pool.saturating_sub(m.bond) }
 
-/// What a miss costs the caller for good: half the bond, paid into the house pot.
+/// What a miss costs the caller for good: half the bond, split between the second chance and the house pot.
 pub fn penalty_of(bond: u64) -> u64 { bond / 2 }
+
+/// The second chance: a quarter of the bond, but never more than the Tail room left. That cap keeps
+/// a deliberate miss from paying, even if the caller tails from another wallet and wins the draw.
+pub fn prize_of(bond: u64, tails: u64) -> u64 {
+    if tails == 0 { 0 } else { (bond / 4).min((bond / 2).saturating_sub(tails)) }
+}
+
+/// One of the followers who tailed, each with a chance in proportion to their stake.
+pub fn drawn_tailer(positions: &[Position], randomness: &[u8; 32]) -> Option<Pubkey> {
+    // Position 0 is the caller's bond.
+    let tailers = || positions.iter().skip(1).filter(|p| p.side == TAIL);
+    let total: u128 = tailers().map(|p| p.amount as u128).sum();
+    if total == 0 { return None; }
+    let mut ticket = u128::from_le_bytes(randomness[..16].try_into().unwrap()) % total;
+    for p in tailers() {
+        if ticket < p.amount as u128 { return Some(p.owner); }
+        ticket -= p.amount as u128;
+    }
+    None
+}
 
 /// The money rules, in one place.
 /// Hit: Tail (bond included) splits the Fade pool, after the caller's cut.
@@ -932,7 +1012,19 @@ pub struct Market {
     #[max_len(48)]
     pub positions: Vec<Position>,
     pub bump: u8,
+    pub second: SecondChance,
 }
+
+/// After a miss, one tailer drawn by VRF gets part of the caller's bond.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Default, InitSpace)]
+pub struct SecondChance {
+    pub prize: u64,
+    pub state: u8,
+    pub asked_ts: i64,
+    pub winner: Pubkey,
+    pub randomness: [u8; 32],
+}
+pub mod draw { pub const NONE: u8 = 0; pub const READY: u8 = 1; pub const ASKED: u8 = 2; pub const DRAWN: u8 = 3; pub const PAID: u8 = 4; }
 
 #[account]
 #[derive(InitSpace)]
@@ -1035,7 +1127,7 @@ pub struct DelegateMarket<'info> {
 
 #[derive(Accounts)]
 pub struct InitVolbook<'info> {
-    #[account(mut)]
+    #[account(mut, address = VOLBOOK_ADMIN @ SealedCallError::NotAdmin)]
     pub admin: Signer<'info>,
     #[account(init, payer = admin, space = 8 + VolBook::INIT_SPACE, seeds = [VOLBOOK_SEED], bump)]
     pub volbook: Account<'info, VolBook>,
@@ -1135,7 +1227,7 @@ pub struct Tick<'info> {
 
 #[derive(Accounts)]
 pub struct InitPot<'info> {
-    #[account(mut)]
+    #[account(mut, address = POT_ADMIN @ SealedCallError::NotAdmin)]
     pub admin: Signer<'info>,
     #[account(init, payer = admin, space = 8 + Pot::INIT_SPACE, seeds = [POT_SEED], bump)]
     pub pot: Account<'info, Pot>,
@@ -1173,6 +1265,25 @@ pub struct Claim<'info> {
     #[account(mut, seeds = [VAULT_SEED, owner.key().as_ref()], bump = vault.bump, has_one = owner)]
     pub vault: Account<'info, Vault>,
     #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+}
+
+#[vrf]
+#[derive(Accounts)]
+pub struct AskDraw<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+    /// CHECK: the VRF queue inside the rollup
+    #[account(mut, address = DEFAULT_EPHEMERAL_QUEUE)]
+    pub oracle_queue: UncheckedAccount<'info>,
+}
+
+#[vrf_callback]
+#[derive(Accounts)]
+pub struct FinishDraw<'info> {
+    #[account(mut)]
     pub market: Account<'info, Market>,
 }
 
@@ -1254,6 +1365,8 @@ pub struct CallSettled { pub market: Pubkey, pub outcome: u8, pub coin: u8, pub 
 #[event]
 pub struct Claimed { pub market: Pubkey, pub owner: Pubkey, pub amount: u64 }
 #[event]
+pub struct SecondChanceDrawn { pub market: Pubkey, pub winner: Pubkey, pub prize: u64 }
+#[event]
 pub struct CashedOut { pub owner: Pubkey, pub amount: u64 }
 
 #[error_code]
@@ -1304,6 +1417,8 @@ pub enum SealedCallError {
     TailRoomFull,
     #[msg("This market can still settle on its own")]
     NotStalled,
+    #[msg("There is no draw to make on this call")]
+    NoDraw,
 }
 
 #[cfg(test)]
@@ -1374,9 +1489,27 @@ mod tests {
             let own_tail = rnd(tail + 1);
             let (own_fade, others_fade) = (rnd(1_000_000) + 1, rnd(1_000_000));
             let p = pools(false, bond, tail, own_fade + others_fade);
-            let back = p.payout(TAIL, own_tail).unwrap() + p.payout(FADE, own_fade).unwrap();
+            // The worst case for everyone else: the caller also wins the second-chance draw.
+            let lucky = if own_tail > 0 { prize_of(bond, tail) } else { 0 };
+            let back = p.payout(TAIL, own_tail).unwrap() + p.payout(FADE, own_fade).unwrap() + lucky;
             assert!(back <= bond + own_tail + own_fade, "bond {bond} tail {tail} own {own_tail}/{own_fade} others {others_fade}");
         }
+    }
+    #[test]
+    fn the_draw_follows_stakes_and_never_picks_the_caller_or_a_fader() {
+        let k = |b: u8| Pubkey::new_from_array([b; 32]);
+        let pos = |o: u8, side: u8, amount: u64| Position { owner: k(o), side, amount, claimed: false };
+        let all = [pos(1, TAIL, 1_000), pos(2, FADE, 500), pos(3, TAIL, 30), pos(4, TAIL, 10)];
+        let (mut rnd, mut wins) = (rng(3), [0u32; 5]);
+        for _ in 0..40_000 {
+            let mut r = [0u8; 32];
+            r.iter_mut().for_each(|b| *b = rnd(256) as u8);
+            wins[drawn_tailer(&all, &r).unwrap().to_bytes()[0] as usize] += 1;
+        }
+        assert_eq!((wins[1], wins[2]), (0, 0));
+        assert!((29_000..31_000).contains(&wins[3]) && wins[3] + wins[4] == 40_000, "{wins:?}");
+        assert!(drawn_tailer(&all[..2], &[9; 32]).is_none());
+        assert!(prize_of(200, 0) == 0 && prize_of(200, 40) == 50 && prize_of(200, 80) == 20 && prize_of(200, 100) == 0);
     }
     #[test]
     fn commitment_changes_with_any_field() {

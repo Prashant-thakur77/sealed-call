@@ -69,6 +69,6 @@ const noise: number[] = []; for (let s = 0; s < 3000; s++) noise.push(await unit
 // How uneven is the noise once reduced by each modulus? 1 is what a fair die gives.
 const uneven = Array.from({ length: 63 }, (_, i) => { const m = i + 2, h = Array(m).fill(0); noise.forEach((u) => h[u % m]++); const e = noise.length / m; return h.reduce((a, x) => a + (x - e) ** 2 / e, 0) / (m - 1); });
 const worst = uneven.indexOf(Math.max(...uneven));
-const out = { at: new Date().toISOString(), program: file ? "program file" : `live program ${PROGRAM_ID.toBase58()}`, cases: cases.length, differentTotals: counts.size, spread: Math.max(...same) - Math.min(...same), differentTotalsAtBell: bell.size, noiseChecks: noise.length, noiseLow: Math.min(...noise), noiseHigh: Math.max(...noise), worstModulus: worst + 2, worstUnevenness: +uneven[worst].toFixed(2) };
-console.log(out);
-if (save) writeFileSync(`docs/evidence/constant-${save}.json`, JSON.stringify(out, null, 1) + "\n");
+const out = { at: new Date().toISOString(), program: file ? "program file" : `live program ${PROGRAM_ID.toBase58()}`, cases: cases.length, differentTotals: counts.size, spread: Math.max(...same) - Math.min(...same), differentTotalsAtBell: bell.size, noiseChecks: noise.length, noiseLow: Math.min(...noise), noiseHigh: Math.max(...noise), worstModulus: worst + 2, worstUnevenness: +uneven[worst].toFixed(2), totals: same };
+console.log({ ...out, totals: undefined });
+if (save) writeFileSync(`docs/evidence/constant-${save}.json`, JSON.stringify(out, (key, v) => (key === "totals" ? JSON.stringify(v) : v), 1).replace(/"(\[[\d,]+\])"/, "$1") + "\n");

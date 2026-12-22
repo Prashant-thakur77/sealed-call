@@ -19,6 +19,7 @@
     "deploy": "vite build && wrangler deploy",
     "verify": "tsx scripts/verify.ts",
     "sidechannel": "tsx scripts/sidechannel.ts",
+    "constant": "tsx scripts/constant.ts",
     "bench": "tsx bench/touch.ts"
   },
   "dependencies": {

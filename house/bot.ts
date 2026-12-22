@@ -2,10 +2,10 @@
 // Stateless. Everything it needs is read from the chain, so it can stop and start at any time.
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { BASE_RPC, COINS, FADE, LONG, PROGRAM_ID, SHORT, TAIL, TEE_RPC, callPda, commitmentOf, decodeMarket, decodePrice, decodeVolbook, ix, listMarkets, marketPda, minTargetBps, potPda, retry, send, teeToken, vaultPda, volbookPda, type MarketHead } from "../client/index.ts";
+import { BASE_RPC, COINS, DRAW, FADE, LONG, PROGRAM_ID, SHORT, TAIL, TEE_RPC, callPda, commitmentOf, decodeMarket, decodePrice, decodeVolbook, ix, listMarkets, marketPda, minTargetBps, potPda, retry, send, teeToken, vaultPda, volbookPda, type MarketHead } from "../client/index.ts";
 
 export interface HouseKeys { momentum: number[]; contrarian: number[]; coinflip: number[]; "fan-a": number[]; "fan-b": number[] }
-const SOL = LAMPORTS_PER_SOL, BOND = 0.2 * SOL, BELL = 75, HORIZON = 60;
+const SOL = LAMPORTS_PER_SOL, BOND = 0.3 * SOL, BELL = 75, HORIZON = 60;
 const IDLE_GAP = 15 * 60; // with nobody on the site, one call every 15 minutes
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -53,10 +53,10 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
       if (full.positions.some((p) => p.owner.equals(fan.publicKey))) continue;
       if (i === 1 && left > 40) continue; // the second fan waits to see which side is short
       // Fan A puts up a real Fade pool so a Tail pays when it hits. Fan B joins late, on the side that is short.
-      const tails = full.tailPool - full.bond, bond = Number(full.bond), most = 0.16 * SOL;
+      const tails = full.tailPool - full.bond, bond = Number(full.bond), most = 0.2 * SOL;
       let side = i === 0 || full.fadePool <= tails ? FADE : TAIL;
-      const amount = BigInt(Math.round(Math.min(most, bond * (i === 0 ? 0.6 + Math.random() * 0.2 : 0.1 + Math.random() * 0.15)) / 1e7) * 1e7) || 10_000_000n;
-      if (side === TAIL && tails + amount > full.bond / 4n) side = FADE; // leave Tail room for people
+      const amount = BigInt(Math.round(Math.min(most, bond * (i === 0 ? 0.6 + Math.random() * 0.2 : 0.06 + Math.random() * 0.08)) / 1e7) * 1e7) || 10_000_000n;
+      if (side === TAIL && tails + amount > full.bond / 6n) side = FADE; // leave Tail room for people
       await send(await as(fan), [await ix.back(fan.publicKey, m.address, side, amount)], [fan]);
       log(i ? "fan B" : "fan A", side === TAIL ? "tails" : "fades", m.address.toBase58().slice(0, 6));
     }
@@ -65,9 +65,16 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
   async function settle(m: MarketHead) {
     const k = m.address.toBase58();
     if (m.status !== 3 || done.has(k)) return;
-    const full = decodeMarket(m.address, (await er.getAccountInfo(m.address))!.data);
+    const read = async () => decodeMarket(m.address, (await er.getAccountInfo(m.address))!.data);
+    let full = await read();
+    if (full.second.state === DRAW.ready || (full.second.state === DRAW.asked && (await clock()) > full.second.askedTs + 62)) {
+      await send(await as(fans[0]), [await ix.askDraw(fans[0].publicKey, m.address)], [fans[0]]);
+      for (let i = 0; i < 20 && full.second.state < DRAW.drawn; i++) { await sleep(250); full = await read(); }
+      log("second chance", m.address.toBase58().slice(0, 6), full.second.state >= DRAW.drawn ? `drawn: ${full.second.winner.toBase58().slice(0, 6)}` : "no answer yet");
+    }
+    if (full.second.state === DRAW.drawn) for (const w of all) if (full.second.winner.equals(w.publicKey)) await send(await as(w), [await ix.claimSecondChance(w.publicKey, m.address)], [w]);
     for (const w of all) if (full.positions.some((p) => p.owner.equals(w.publicKey) && !p.claimed)) await send(await as(w), [await ix.claim(w.publicKey, m.address)], [w]);
-    done.add(k);
+    if (full.second.state !== DRAW.ready && full.second.state !== DRAW.asked) done.add(k);
   }
 
   /** Bonds are paid on Solana and winnings land on the rollup, so money has to come back round. */

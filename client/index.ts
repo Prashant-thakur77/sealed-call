@@ -70,16 +70,21 @@ export interface Market {
   lastTickTs: number; maxTickGapS: number; lockTs: number; lockSlot: number; endTs: number; settledTs: number; refund: boolean;
   callerCut: bigint; revealedCoin: number; revealedSide: number; revealedTargetBps: number; revealedSalt: Uint8Array;
   entryPrice: bigint; exitPrice: bigint; receiptsOk: boolean; positions: Position[];
+  /** After a miss, one tailer drawn by VRF gets part of the caller's bond. */
+  second: { prize: bigint; state: number; askedTs: number; winner: PublicKey; randomness: Uint8Array };
 }
+/** Steps of the second-chance draw. */
+export const DRAW = { none: 0, ready: 1, asked: 2, drawn: 3, paid: 4 } as const;
 const coder = new BorshAccountsCoder(idl);
 const camel = (s: string) => s.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
-const BIG = new Set(["id", "bond", "tail_pool", "fade_pool", "caller_cut", "entry_price", "exit_price", "last_price", "amount"]);
+const BIG = new Set(["id", "bond", "tail_pool", "fade_pool", "caller_cut", "entry_price", "exit_price", "last_price", "amount", "prize"]);
 function norm(raw: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     if (BN.isBN(v)) out[camel(k)] = BIG.has(k) ? BigInt((v as BN).toString()) : (v as BN).toNumber();
     else if (Array.isArray(v) && v.length && typeof v[0] === "number") out[camel(k)] = Uint8Array.from(v as number[]);
     else if (Array.isArray(v)) out[camel(k)] = v.map((x) => (BN.isBN(x) ? Number(x.toString()) : norm(x as Record<string, unknown>)));
+    else if (v && typeof v === "object" && !(v instanceof PublicKey)) out[camel(k)] = norm(v as Record<string, unknown>);
     else out[camel(k)] = v;
   }
   return out;
@@ -113,15 +118,25 @@ export function payoutOf(m: Pick<Market, "bond" | "tailPool" | "fadePool" | "out
   return hit ? 0n : p.amount + share(tails + m.bond - m.bond / 2n, m.fadePool);
 }
 
+/** Who the randomness picks, mirrored from the program (see `drawn_tailer`), so anyone can check a draw. */
+export function drawnTailer(positions: Position[], randomness: Uint8Array): PublicKey | null {
+  const tailers = positions.slice(1).filter((p) => p.side === TAIL), total = tailers.reduce((n, p) => n + p.amount, 0n);
+  if (!total) return null;
+  let ticket = 0n; for (let i = 15; i >= 0; i--) ticket = (ticket << 8n) | BigInt(randomness[i]);
+  ticket %= total;
+  for (const p of tailers) { if (ticket < p.amount) return p.owner; ticket -= p.amount; }
+  return null;
+}
+
 /** Byte offsets inside a Market account, for filtered and sliced listings. */
 export const MARKET_STATUS_OFFSET = 162;
 const POSITIONS_OFFSET = 325;
 export const MARKET_DISCRIMINATOR = Uint8Array.from((idl.accounts ?? []).find((a) => a.name === "Market")!.discriminator);
 export type MarketHead = Omit<Market, "positions"> & { backers?: number };
 function head(address: PublicKey, data: Uint8Array): MarketHead {
-  const buf = new Uint8Array(POSITIONS_OFFSET + 5);
+  const buf = new Uint8Array(POSITIONS_OFFSET + 5 + 81);
   buf.set(data.subarray(0, POSITIONS_OFFSET));
-  const { positions: _, ...rest } = decodeMarket(address, buf);
+  const { positions: _, ...rest } = decodeMarket(address, buf); // the draw sits after the positions, so it is only in a full read
   return { ...rest, backers: new DataView(data.buffer, data.byteOffset).getUint32(POSITIONS_OFFSET, true) - 1 };
 }
 /** Calls made before the current money rules went live (22 Dec 2026) were test runs and are left out. */
@@ -173,6 +188,8 @@ export const ix = {
   back: (owner: PublicKey, market: PublicKey, side: number, lamports: bigint) => m().back(side, new BN(lamports.toString())).accountsPartial({ owner, vault: vaultPda(owner), market }).instruction(),
   rescue: (anyone: PublicKey, market: PublicKey) => m().rescue().accountsPartial({ anyone, market }).instruction(),
   claim: (owner: PublicKey, market: PublicKey) => m().claim().accountsPartial({ owner, vault: vaultPda(owner), market }).instruction(),
+  askDraw: (payer: PublicKey, market: PublicKey) => m().askDraw().accountsPartial({ payer, market }).instruction(),
+  claimSecondChance: (owner: PublicKey, market: PublicKey) => m().claimSecondChance().accountsPartial({ owner, vault: vaultPda(owner), market }).instruction(),
   commitRecord: (payer: PublicKey, market: PublicKey, call: PublicKey) => m().commitRecord().accountsPartial({ payer, market, call }).instruction(),
   cashOut: (owner: PublicKey) => m().cashOut().accountsPartial({ owner, vault: vaultPda(owner) }).instruction(),
   initVolbook: (admin: PublicKey, mX10: number) => m().initVolbook(mX10).accountsPartial({ admin, volbook: volbookPda() }).instruction(),

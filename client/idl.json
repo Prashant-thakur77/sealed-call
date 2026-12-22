@@ -8,6 +8,91 @@
   },
   "instructions": [
     {
+      "name": "ask_draw",
+      "docs": [
+        "After a miss, ask MagicBlock's VRF to draw one of the tailers. Anyone can ask; nobody can choose."
+      ],
+      "discriminator": [
+        226,
+        11,
+        35,
+        15,
+        157,
+        49,
+        193,
+        18
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.call",
+                "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "oracle_queue",
+          "writable": true,
+          "address": "5hBR571xnXppuCPveTrctfTU7tJLSN94nq7kv7FRK5Tc"
+        },
+        {
+          "name": "program_identity",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  105,
+                  100,
+                  101,
+                  110,
+                  116,
+                  105,
+                  116,
+                  121
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "vrf_program",
+          "address": "Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz"
+        },
+        {
+          "name": "slot_hashes",
+          "address": "SysvarS1otHashes111111111111111111111111111"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "back",
       "docs": [
         "Tail (back the caller) or fade (bet against) before the bell, without seeing the call."
@@ -160,6 +245,78 @@
         159,
         108,
         210
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "vault"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market.call",
+                "account": "Market"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "claim_second_chance",
+      "docs": [
+        "The drawn tailer collects the prize."
+      ],
+      "discriminator": [
+        20,
+        198,
+        243,
+        94,
+        250,
+        97,
+        119,
+        195
       ],
       "accounts": [
         {
@@ -1416,6 +1573,48 @@
       "args": []
     },
     {
+      "name": "finish_draw",
+      "docs": [
+        "VRF only: the proof has been checked, so this randomness picks the tailer."
+      ],
+      "discriminator": [
+        206,
+        149,
+        98,
+        145,
+        228,
+        27,
+        190,
+        130
+      ],
+      "accounts": [
+        {
+          "name": "vrf_program_identity",
+          "docs": [
+            "Scoped VRF identity PDA, bound to this program. Its presence as a signer proves",
+            "the callback was issued by the VRF program for this program."
+          ],
+          "signer": true,
+          "address": "2YZMBMqphPmutDNrxEnpB7T5jR5jAs9YKAHzYJ5wTYMd"
+        },
+        {
+          "name": "market",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "randomness",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "init_pot",
       "docs": [
         "One-time setup of the house pot, which collects the penalty from missed calls."
@@ -1434,7 +1633,8 @@
         {
           "name": "admin",
           "writable": true,
-          "signer": true
+          "signer": true,
+          "address": "uxAQt7QuYw59RQ1gLK6V2srD8m9CX2w5jHihpjfjkZi"
         },
         {
           "name": "pot",
@@ -1478,7 +1678,8 @@
         {
           "name": "admin",
           "writable": true,
-          "signer": true
+          "signer": true,
+          "address": "7532aXQwg3m5dyCuLfWKUiaVod1LCUnhhUhaHppTeUTg"
         },
         {
           "name": "volbook",
@@ -2707,6 +2908,19 @@
         29,
         150
       ]
+    },
+    {
+      "name": "SecondChanceDrawn",
+      "discriminator": [
+        216,
+        12,
+        72,
+        33,
+        151,
+        247,
+        242,
+        230
+      ]
     }
   ],
   "errors": [
@@ -2824,6 +3038,11 @@
       "code": 6022,
       "name": "NotStalled",
       "msg": "This market can still settle on its own"
+    },
+    {
+      "code": 6023,
+      "name": "NoDraw",
+      "msg": "There is no draw to make on this call"
     }
   ],
   "types": [
@@ -3307,6 +3526,14 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "second",
+            "type": {
+              "defined": {
+                "name": "SecondChance"
+              }
+            }
           }
         ]
       }
@@ -3354,6 +3581,62 @@
           {
             "name": "bump",
             "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SecondChance",
+      "docs": [
+        "After a miss, one tailer drawn by VRF gets part of the caller's bond."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "prize",
+            "type": "u64"
+          },
+          {
+            "name": "state",
+            "type": "u8"
+          },
+          {
+            "name": "asked_ts",
+            "type": "i64"
+          },
+          {
+            "name": "winner",
+            "type": "pubkey"
+          },
+          {
+            "name": "randomness",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SecondChanceDrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "winner",
+            "type": "pubkey"
+          },
+          {
+            "name": "prize",
+            "type": "u64"
           }
         ]
       }
