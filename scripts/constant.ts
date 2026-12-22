@@ -38,7 +38,7 @@ put(potPda(), PROGRAM_ID, await program.coder.accounts.encode("pot", { admin: pa
 const marketAt = async (status: number) => spare(await program.coder.accounts.encode("market", {
   call, caller: caller.publicKey, id: bn(id), commitment: Array(32).fill(1), mode: 1, createdTs: bn(NOW - 90), bellTs: bn(NOW - 20), horizonSecs: 60, bond: bn(2e8), sealed: true, sealedTs: bn(NOW - 85), sealedSlot: bn(1), minTargetBps: 0,
   status, outcome: 0, tailPool: bn(2e8), fadePool: bn(1e8), crank: crank.publicKey, ticks: 20, lastTickTs: bn(NOW - 1), maxTickGapS: 1, lockTs: bn(NOW - 20), lockSlot: bn(1), endTs: bn(NOW + 40), settledTs: bn(0), refund: false, callerCut: bn(0), cutPaid: false,
-  revealedCoin: 0, revealedSide: 0, revealedTargetBps: 0, revealedSalt: Array(32).fill(0), entryPrice: bn(0), exitPrice: bn(0), receiptsOk: false, positions: [{ owner: caller.publicKey, side: 0, amount: bn(2e8), claimed: false }], bump: marketBump,
+  revealedCoin: 0, revealedSide: 0, revealedTargetBps: 0, revealedSalt: Array(32).fill(0), entryPrice: bn(0), exitPrice: bn(0), receiptsOk: false, second: { prize: bn(0), state: 0, askedTs: bn(0), winner: zero, randomness: Array(32).fill(0) }, bellPrices: [bn(0), bn(0), bn(0)], positions: [{ owner: caller.publicKey, side: 0, amount: bn(2e8), claimed: false }], bump: marketBump,
 }), "market");
 const watching = await marketAt(1), atBell = await marketAt(0);
 const ENTRY = [150e8, 95_000e8, 3_300e8];

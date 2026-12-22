@@ -53,9 +53,9 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
       if (full.positions.some((p) => p.owner.equals(fan.publicKey))) continue;
       if (i === 1 && left > 40) continue; // the second fan waits to see which side is short
       // Fan A puts up a real Fade pool so a Tail pays when it hits. Fan B joins late, on the side that is short.
-      const tails = full.tailPool - full.bond, bond = Number(full.bond), most = 0.2 * SOL;
+      const tails = full.tailPool - full.bond, bond = Number(full.bond), most = 0.32 * SOL;
       let side = i === 0 || full.fadePool <= tails ? FADE : TAIL;
-      const amount = BigInt(Math.round(Math.min(most, bond * (i === 0 ? 0.6 + Math.random() * 0.2 : 0.06 + Math.random() * 0.08)) / 1e7) * 1e7) || 10_000_000n;
+      const amount = BigInt(Math.round(Math.min(most, bond * (i === 0 ? 0.75 + Math.random() * 0.3 : 0.06 + Math.random() * 0.08)) / 1e7) * 1e7) || 10_000_000n;
       if (side === TAIL && tails + amount > full.bond / 6n) side = FADE; // leave Tail room for people
       await send(await as(fan), [await ix.back(fan.publicKey, m.address, side, amount)], [fan]);
       log(i ? "fan B" : "fan A", side === TAIL ? "tails" : "fades", m.address.toBase58().slice(0, 6));

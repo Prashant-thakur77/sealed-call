@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Tail or fade a sealed crypto call on a MagicBlock Private Ephemeral Rollup",
   "scripts": {
-    "build:program": "anchor build && cargo build-sbf --arch v3 --tools-version v1.59 --sbf-out-dir target/v3",
+    "build:program": "anchor build --ignore-keys -p sealed_call && cargo build-sbf --arch v3 --tools-version v1.59 --sbf-out-dir target/v3 --manifest-path programs/sealed-call/Cargo.toml",
     "test:program": "cargo test -p sealed-call",
     "smoke": "tsx scripts/smoke.ts",
     "setup": "tsx scripts/setup.ts",
@@ -20,6 +20,7 @@
     "verify": "tsx scripts/verify.ts",
     "sidechannel": "tsx scripts/sidechannel.ts",
     "constant": "tsx scripts/constant.ts",
+    "bots": "tsx scripts/bots.ts",
     "bench": "tsx bench/touch.ts"
   },
   "dependencies": {

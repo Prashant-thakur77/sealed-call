@@ -70,8 +70,10 @@ export interface Market {
   lastTickTs: number; maxTickGapS: number; lockTs: number; lockSlot: number; endTs: number; settledTs: number; refund: boolean;
   callerCut: bigint; revealedCoin: number; revealedSide: number; revealedTargetBps: number; revealedSalt: Uint8Array;
   entryPrice: bigint; exitPrice: bigint; receiptsOk: boolean; positions: Position[];
-  /** After a miss, one tailer drawn by VRF gets part of the caller's bond. */
+  /** After a miss, one tailer drawn by VRF gets their stake back out of the caller's bond. */
   second: { prize: bigint; state: number; askedTs: number; winner: PublicKey; randomness: Uint8Array };
+  /** SOL, BTC and ETH at the bell, times 1e8. Zero before the bell. */
+  bellPrices: number[];
 }
 /** Steps of the second-chance draw. */
 export const DRAW = { none: 0, ready: 1, asked: 2, drawn: 3, paid: 4 } as const;
@@ -118,6 +120,10 @@ export function payoutOf(m: Pick<Market, "bond" | "tailPool" | "fadePool" | "out
   return hit ? 0n : p.amount + share(tails + m.bond - m.bond / 2n, m.fadePool);
 }
 
+/** The most a second chance can pay, mirrored from the program (see `prize_of`). The person drawn never gets more than they staked. */
+export function prizeOf(bond: bigint, tails: bigint): bigint { const room = bond / 2n - tails; return tails === 0n || room <= 0n ? 0n : room < bond / 4n ? room : bond / 4n; }
+export const tailedBy = (positions: Position[], who: PublicKey) => positions.slice(1).filter((p) => p.side === TAIL && p.owner.equals(who)).reduce((n, p) => n + p.amount, 0n);
+
 /** Who the randomness picks, mirrored from the program (see `drawn_tailer`), so anyone can check a draw. */
 export function drawnTailer(positions: Position[], randomness: Uint8Array): PublicKey | null {
   const tailers = positions.slice(1).filter((p) => p.side === TAIL), total = tailers.reduce((n, p) => n + p.amount, 0n);
@@ -134,7 +140,7 @@ const POSITIONS_OFFSET = 325;
 export const MARKET_DISCRIMINATOR = Uint8Array.from((idl.accounts ?? []).find((a) => a.name === "Market")!.discriminator);
 export type MarketHead = Omit<Market, "positions"> & { backers?: number };
 function head(address: PublicKey, data: Uint8Array): MarketHead {
-  const buf = new Uint8Array(POSITIONS_OFFSET + 5 + 81);
+  const buf = new Uint8Array(POSITIONS_OFFSET + 5 + 81 + 24);
   buf.set(data.subarray(0, POSITIONS_OFFSET));
   const { positions: _, ...rest } = decodeMarket(address, buf); // the draw sits after the positions, so it is only in a full read
   return { ...rest, backers: new DataView(data.buffer, data.byteOffset).getUint32(POSITIONS_OFFSET, true) - 1 };
@@ -189,7 +195,7 @@ export const ix = {
   rescue: (anyone: PublicKey, market: PublicKey) => m().rescue().accountsPartial({ anyone, market }).instruction(),
   claim: (owner: PublicKey, market: PublicKey) => m().claim().accountsPartial({ owner, vault: vaultPda(owner), market }).instruction(),
   askDraw: (payer: PublicKey, market: PublicKey) => m().askDraw().accountsPartial({ payer, market }).instruction(),
-  claimSecondChance: (owner: PublicKey, market: PublicKey) => m().claimSecondChance().accountsPartial({ owner, vault: vaultPda(owner), market }).instruction(),
+  claimSecondChance: (owner: PublicKey, market: PublicKey) => m().claimSecondChance().accountsPartial({ owner, vault: vaultPda(owner), market, pot: potPda() }).instruction(),
   commitRecord: (payer: PublicKey, market: PublicKey, call: PublicKey) => m().commitRecord().accountsPartial({ payer, market, call }).instruction(),
   cashOut: (owner: PublicKey) => m().cashOut().accountsPartial({ owner, vault: vaultPda(owner) }).instruction(),
   initVolbook: (admin: PublicKey, mX10: number) => m().initVolbook(mX10).accountsPartial({ admin, volbook: volbookPda() }).instruction(),

@@ -497,6 +497,8 @@ pub mod sealed_call {
                 market.lock_ts = now;
                 market.lock_slot = clock.slot;
                 market.end_ts = market.bell_ts + market.horizon_secs as i64;
+                // All three, so everyone watches from the same line and nothing here depends on the coin.
+                market.bell_prices = prices.map(|p| p.unwrap_or(0));
                 emit!(EntryLocked { market: market.key(), slot: clock.slot, positions: market.positions.len() as u8 });
             } else if now > market.bell_ts + VOID_AFTER_BELL {
                 market.status = status::ENDED;
@@ -662,18 +664,23 @@ pub mod sealed_call {
         let winner = drawn_tailer(&market.positions, &randomness).ok_or(SealedCallError::NoDraw)?;
         market.second.state = draw::DRAWN;
         market.second.winner = winner;
+        // Their stake back and no more, so nobody who tails is better off with a miss than with a hit.
+        market.second.prize = market.second.prize.min(tailed_by(&market.positions, &winner));
         market.second.randomness = randomness;
         emit!(SecondChanceDrawn { market: market.key(), winner, prize: market.second.prize });
         Ok(())
     }
 
-    /// The drawn tailer collects the prize.
-    pub fn claim_second_chance(ctx: Context<Claim>) -> Result<()> {
+    /// The drawn tailer gets their stake back. What is left of the prize goes to the house pot.
+    pub fn claim_second_chance(ctx: Context<ClaimSecondChance>) -> Result<()> {
         let market = &mut ctx.accounts.market;
         require!(market.second.state == draw::DRAWN && market.second.winner == ctx.accounts.owner.key(), SealedCallError::NothingToClaim);
         market.second.state = draw::PAID;
         let prize = market.second.prize;
+        let rest = prize_of(market.bond, tail_followers(market)).saturating_sub(prize);
         move_lamports(&market.to_account_info(), &ctx.accounts.vault.to_account_info(), prize)?;
+        move_lamports(&market.to_account_info(), &ctx.accounts.pot.to_account_info(), rest)?;
+        ctx.accounts.pot.total = ctx.accounts.pot.total.saturating_add(rest);
         emit!(Claimed { market: market.key(), owner: ctx.accounts.owner.key(), amount: prize });
         Ok(())
     }
@@ -799,7 +806,7 @@ fn tail_followers(m: &Market) -> u64 { m.tail_pool.saturating_sub(m.bond) }
 /// What a miss costs the caller for good: half the bond, split between the second chance and the house pot.
 pub fn penalty_of(bond: u64) -> u64 { bond / 2 }
 
-/// The second chance: a quarter of the bond, but never more than the Tail room left. That cap keeps
+/// The most a second chance can pay: a quarter of the bond, but never more than the Tail room left. That cap keeps
 /// a deliberate miss from paying, even if the caller tails from another wallet and wins the draw.
 pub fn prize_of(bond: u64, tails: u64) -> u64 {
     if tails == 0 { 0 } else { (bond / 4).min((bond / 2).saturating_sub(tails)) }
@@ -817,6 +824,11 @@ pub fn drawn_tailer(positions: &[Position], randomness: &[u8; 32]) -> Option<Pub
         ticket -= p.amount as u128;
     }
     None
+}
+
+/// Everything one person staked on Tail, leaving out the caller's bond.
+pub fn tailed_by(positions: &[Position], who: &Pubkey) -> u64 {
+    positions.iter().skip(1).filter(|p| p.side == TAIL && p.owner == *who).map(|p| p.amount).sum()
 }
 
 /// The money rules, in one place.
@@ -1013,9 +1025,10 @@ pub struct Market {
     pub positions: Vec<Position>,
     pub bump: u8,
     pub second: SecondChance,
+    pub bell_prices: [i64; COINS],
 }
 
-/// After a miss, one tailer drawn by VRF gets part of the caller's bond.
+/// After a miss, one tailer drawn by VRF gets their stake back out of the caller's bond.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Default, InitSpace)]
 pub struct SecondChance {
     pub prize: u64,
@@ -1268,6 +1281,17 @@ pub struct Claim<'info> {
     pub market: Account<'info, Market>,
 }
 
+#[derive(Accounts)]
+pub struct ClaimSecondChance<'info> {
+    pub owner: Signer<'info>,
+    #[account(mut, seeds = [VAULT_SEED, owner.key().as_ref()], bump = vault.bump, has_one = owner)]
+    pub vault: Account<'info, Vault>,
+    #[account(mut, seeds = [MARKET_SEED, market.call.as_ref()], bump = market.bump)]
+    pub market: Account<'info, Market>,
+    #[account(mut, seeds = [POT_SEED], bump = pot.bump)]
+    pub pot: Account<'info, Pot>,
+}
+
 #[vrf]
 #[derive(Accounts)]
 pub struct AskDraw<'info> {
@@ -1490,7 +1514,7 @@ mod tests {
             let (own_fade, others_fade) = (rnd(1_000_000) + 1, rnd(1_000_000));
             let p = pools(false, bond, tail, own_fade + others_fade);
             // The worst case for everyone else: the caller also wins the second-chance draw.
-            let lucky = if own_tail > 0 { prize_of(bond, tail) } else { 0 };
+            let lucky = prize_of(bond, tail).min(own_tail);
             let back = p.payout(TAIL, own_tail).unwrap() + p.payout(FADE, own_fade).unwrap() + lucky;
             assert!(back <= bond + own_tail + own_fade, "bond {bond} tail {tail} own {own_tail}/{own_fade} others {others_fade}");
         }
@@ -1509,6 +1533,7 @@ mod tests {
         assert_eq!((wins[1], wins[2]), (0, 0));
         assert!((29_000..31_000).contains(&wins[3]) && wins[3] + wins[4] == 40_000, "{wins:?}");
         assert!(drawn_tailer(&all[..2], &[9; 32]).is_none());
+        assert_eq!([1u8, 2, 3, 4].map(|o| tailed_by(&all, &k(o))), [0, 0, 30, 10]);
         assert!(prize_of(200, 0) == 0 && prize_of(200, 40) == 50 && prize_of(200, 80) == 20 && prize_of(200, 100) == 0);
     }
     #[test]

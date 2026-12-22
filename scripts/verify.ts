@@ -20,6 +20,8 @@ for (const { address } of list) {
     outcome: m.outcome === 3 || (m.outcome === 1) === (move >= m.revealedTargetBps),
     oneEntryPrice: m.lockTs >= m.bellTs && m.lockSlot > 0,
     draw: m.second.state < DRAW.drawn || !!drawnTailer(m.positions, m.second.randomness)?.equals(m.second.winner),
+    // Calls made since the three bell prices are stored: the sealed coin's entry has to be one of them.
+    bellPrice: !m.bellPrices[0] || BigInt(m.bellPrices[m.revealedCoin]) === m.entryPrice,
     target: m.revealedTargetBps >= m.minTargetBps,
     money: m.refund ? paid === pool : paid <= pool && pool - paid - (m.outcome === 2 ? m.bond / 2n : 0n) < 50n,
   };

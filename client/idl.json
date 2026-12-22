@@ -306,7 +306,7 @@
     {
       "name": "claim_second_chance",
       "docs": [
-        "The drawn tailer collects the prize."
+        "The drawn tailer gets their stake back. What is left of the prize goes to the house pot."
       ],
       "discriminator": [
         20,
@@ -368,6 +368,22 @@
                 "kind": "account",
                 "path": "market.call",
                 "account": "Market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pot",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  111,
+                  116
+                ]
               }
             ]
           }
@@ -3534,6 +3550,15 @@
                 "name": "SecondChance"
               }
             }
+          },
+          {
+            "name": "bell_prices",
+            "type": {
+              "array": [
+                "i64",
+                3
+              ]
+            }
           }
         ]
       }
@@ -3588,7 +3613,7 @@
     {
       "name": "SecondChance",
       "docs": [
-        "After a miss, one tailer drawn by VRF gets part of the caller's bond."
+        "After a miss, one tailer drawn by VRF gets their stake back out of the caller's bond."
       ],
       "type": {
         "kind": "struct",

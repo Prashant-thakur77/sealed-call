@@ -9,8 +9,8 @@ if (decodeVolbook(info.data).crank.toBase58().startsWith("1111111")) {
   const seed = crypto.getRandomValues(new Uint8Array(32));
   console.log("vol crank", await send(er, [await ix.startVolCrank(admin.publicKey, seed, 6000)], [admin]));
 }
-// Smallest target = 0.7 x volatility: about 45% of such calls hit (bench/touch.ts).
-if (decodeVolbook((await er.getAccountInfo(vb))!.data).mX10 !== 7) console.log("tune", await send(er, [await ix.tune(admin.publicKey, 7)], [admin]));
+// Smallest target = 0.5 x volatility: about half of such calls hit when replayed (bench/touch.ts).
+if (decodeVolbook((await er.getAccountInfo(vb))!.data).mX10 !== 5) console.log("tune", await send(er, [await ix.tune(admin.publicKey, 5)], [admin]));
 console.log(decodeVolbook((await er.getAccountInfo(vb))!.data));
 // The house pot, run by the house account that funds the bots.
 const house = load("keys/house-fan-b.json");
