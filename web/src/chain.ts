@@ -3,7 +3,7 @@ import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { useSyncExternalStore } from "react";
 import {
-  BASE_RPC, COINS, MARKET_DISCRIMINATOR, PROGRAM_ID, TEE_RPC, callPda, commitmentOf, decodeMarket, decodePrice, decodeVolbook, fingerprintIn, ix, listMarkets, marketPda,
+  BASE_RPC, COINS, DRAW, MARKET_DISCRIMINATOR, TAIL, PROGRAM_ID, TEE_RPC, callPda, commitmentOf, decodeMarket, decodePrice, decodeVolbook, fingerprintIn, ix, listMarkets, marketPda,
   send, teeToken, vaultPda, volbookPda, type CallFields, type Market, type MarketHead,
 } from "../../client/index.ts";
 import { HOUSE } from "../../client/house.ts";
@@ -88,6 +88,7 @@ export function start() {
   refreshList(); refreshMoney();
   setInterval(refreshList, 20_000);
   refreshVol(); setInterval(refreshVol, 30_000);
+  setInterval(collectAll, 2500);
   pub.onProgramAccountChange(PROGRAM_ID, ({ accountId, accountInfo }) => { try { putMarket(decodeMarket(accountId, accountInfo.data)); } catch { /* not a market */ } },
     { commitment: "confirmed", filters: [{ memcmp: { offset: 0, bytes: bs58.encode(MARKET_DISCRIMINATOR) } }] });
   pub.onAccountChange(vaultPda(me.publicKey), (a) => { if (state.vaultOnRollup) set({ vault: spendable(a.lamports) }); });
@@ -132,12 +133,37 @@ export async function getPlayMoney(step: Step) {
 const BETS = `sealed-call:bets:${me.publicKey.toBase58()}`;
 /** Calls this browser has bet on, newest first. The bets themselves are on the rollup. */
 export const myBets = (): string[] => { try { return JSON.parse(localStorage.getItem(BETS) ?? "[]"); } catch { return []; } };
+let betSet: Set<string> | null = null;
+const bets = () => (betSet ??= new Set(myBets()));
 
 export async function back(market: PublicKey, side: number, amount: bigint) {
   const t = performance.now();
   const sig = await send(await rollup(), [await ix.back(me.publicKey, market, side, amount)], [me]);
+  bets().add(market.toBase58());
   try { localStorage.setItem(BETS, JSON.stringify([...new Set([market.toBase58(), ...myBets()])].slice(0, 60))); } catch { /* not essential */ }
   return { sig, ms: Math.round(performance.now() - t) };
+}
+const paying = new Set<string>(), finished = new Set<string>();
+/** Collects what this wallet is owed on every settled call it was in, whatever page is open, and asks for the draw if nobody has. */
+async function collectAll() {
+  for (const [k, head] of state.heads) {
+    if (head.status !== 3 || finished.has(k) || paying.has(k) || !(head.caller.equals(me.publicKey) || bets().has(k))) continue;
+    paying.add(k);
+    collect(k).catch(() => { /* tried again on the next round */ }).finally(() => paying.delete(k));
+  }
+}
+async function collect(k: string) {
+  let m = state.full.get(k);
+  if (m?.status !== 3) { await loadMarket(k); m = state.full.get(k); }
+  if (m?.status !== 3) return;
+  const mine = m.positions.filter((p) => p.owner.equals(me.publicKey)), draw = m.second, tailed = !m.caller.equals(me.publicKey) && mine.some((p) => p.side === TAIL);
+  const owed = mine.some((p) => !p.claimed), drawn = draw.state === DRAW.drawn && draw.winner.equals(me.publicKey);
+  if (owed) await claim(m.address);
+  if (drawn) await claimSecondChance(m.address);
+  // The house bots usually ask for the draw. If nobody has after a few seconds, a tailer's browser does.
+  if (tailed && ((draw.state === DRAW.ready && now() - m.settledTs > 9) || (draw.state === DRAW.asked && now() - draw.askedTs > 62))) await askDraw(m.address);
+  if (owed || drawn) { await loadMarket(k); await refreshMoney(); }
+  else if (!tailed || draw.state === DRAW.none || draw.state >= DRAW.drawn) finished.add(k);
 }
 /** Winnings land in this wallet's balance on the rollup, so make sure there is one first. */
 export const claim = async (market: PublicKey) => { if (!state.vaultOnRollup) await getPlayMoney(() => {}); return send(await rollup(), [await ix.claim(me.publicKey, market)], [me]); };
