@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { COINS, FADE, TAIL, payoutOf, type Market, type MarketHead } from "../../client/index.ts";
-import { back, checkReceipt, claim, explorer, getPlayMoney, isHouse, lamports, loadMarket, me, nameOf, now, recall, refreshMoney, rescue, saveToSolana, sol, tryToRead, useChain, type State } from "./chain.ts";
+import { COINS, DRAW, FADE, TAIL, payoutOf, type Market, type MarketHead } from "../../client/index.ts";
+import { askDraw, back, checkReceipt, claim, claimSecondChance, explorer, getPlayMoney, isHouse, lamports, loadMarket, me, nameOf, now, recall, refreshMoney, rescue, saveToSolana, sol, tryToRead, useChain, type State } from "./chain.ts";
 import { Envelope, callText, clock, pct, price } from "./Envelope.tsx";
 
 export const go = (to: string) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); scrollTo(0, 0); };
@@ -40,7 +40,7 @@ function useMarket(address: string): [Market | undefined, State, boolean] {
 
 export const paidTo = (m: Market, who: string) => {
   const mine = m.positions.filter((p) => p.owner.toBase58() === who);
-  const put = mine.reduce((n, p) => n + p.amount, 0n), won = mine.reduce((n, p) => n + payoutOf(m, p), 0n) + (m.caller.toBase58() === who ? m.callerCut : 0n);
+  const put = mine.reduce((n, p) => n + p.amount, 0n), won = mine.reduce((n, p) => n + payoutOf(m, p), 0n) + (m.caller.toBase58() === who ? m.callerCut : 0n) + (m.second.state >= DRAW.drawn && m.second.winner.toBase58() === who ? m.second.prize : 0n);
   return { mine, put, won, net: won - put };
 };
 
@@ -101,29 +101,37 @@ export function Table({ address, headline, onNext }: { address: string; headline
     claimed.current = address;
     claim(m.address).then(refreshMoney).catch((e) => { claimed.current = ""; setError(errorText(e)); });
   }, [m?.status, mine.length]);
-  const play = useCallback(async (side: number) => {
+  // The second chance: the house bots usually ask for the draw. If nobody has after a few seconds, a tailer's browser does.
+  const tailed = mine.some((p) => p.side === TAIL) && !m?.caller.equals(me.publicKey), draws = m?.second.state ?? 0, iWon = !!m && draws === DRAW.drawn && m.second.winner.equals(me.publicKey);
+  useEffect(() => {
+    if (!m || !tailed) return;
+    if (iWon) { claimSecondChance(m.address).then(refreshMoney).catch(() => {}); return; }
+    if (draws !== DRAW.ready) return;
+    const i = setTimeout(() => askDraw(m.address).catch(() => {}), 9000); return () => clearTimeout(i);
+  }, [address, tailed, draws, iWon]);
+  const play = useCallback(async (side: number, amount: bigint) => {
     if (!m) return;
     setError(""); setNote("");
     try {
       if (!s.vaultOnRollup) await getPlayMoney(setBusy);
       setBusy(side === TAIL ? "Tailing" : "Fading");
-      const { ms } = await back(m.address, side, lamports(stake));
-      setNote(`You're in. ${side === TAIL ? "Tailed" : "Faded"} ${stake} SOL in ${ms} ms, no fee.`);
+      const { ms } = await back(m.address, side, amount);
+      setNote(`You're in. ${side === TAIL ? "Tailed" : "Faded"} ${sol(amount)} SOL in ${ms} ms, no fee.`);
     } catch (e) { setError(errorText(e)); } finally { setBusy(""); }
-  }, [m, s.vaultOnRollup, stake]);
+  }, [m, s.vaultOnRollup]);
 
   if (!m && missing) return <div className="table"><div className="env-wrap placeholder" /><div className="table-side"><h1 className="small">There's no call at this address.</h1><p>The link may be cut short, or the call was made on an older version.</p><Link to="/" className="cta">See the open call</Link></div></div>;
   if (!m) return <div className="table"><div className="table-side">{headline}<p>{s.online ? "Finding this call on the rollup…" : "Can't reach the rollup. Retrying."}</p></div><div className="env-wrap placeholder" /></div>;
   const { left, share } = phase(m, t);
-  const tails = m.tailPool - m.bond, room = m.bond / 2n - tails, add = lamports(stake);
+  const tails = m.tailPool - m.bond, room = m.bond / 2n - tails, add = lamports(stake), tailAdd = room < add ? (room / 1_000_000n) * 1_000_000n : add, full = tailAdd < lamports(0.005);
   const open = m.status === 0 && m.sealed && left > 0, ownCall = m.caller.equals(me.publicKey), my = recall(address);
   const fadeCut = (m.fadePool * 9n) / 10n;
-  const tailHit = add + (fadeCut * add) / (m.tailPool + add);
+  const tailHit = tailAdd + (fadeCut * tailAdd) / (m.tailPool + tailAdd);
   const fadeWin = add + ((tails + m.bond / 2n) * add) / (m.fadePool + add);
   const total = Number(m.tailPool + m.fadePool) || 1;
   const { won, put, net } = paidTo(m, me.publicKey.toBase58()), over = m.status === 3 && put > 0n;
   const guessing = (m.status === 1 || m.status === 2) && !isStalled(m, t) && !ownCall;
-  const gain = (back: bigint) => `+${Math.round((Number(back - add) / Number(add)) * 100)}%`;
+  const gain = (back: bigint, put: bigint) => `+${Math.round((Number(back - put) / Number(put)) * 100)}%`;
   const verdict = net > 0n ? `You won ${sol(net)} SOL.` : net === 0n ? "You broke even." : `You lost ${sol(-net)} SOL.`;
   return (
     <div className={over ? "table over" : "table"} ref={box}>
@@ -143,13 +151,14 @@ export function Table({ address, headline, onNext }: { address: string; headline
               {[0.01, 0.05, 0.1].map((v) => <button key={v} className={v === stake ? "chip on" : "chip"} aria-pressed={v === stake} onClick={() => setStake(v)}>{v} SOL</button>)}
             </div>
             <div className="sides">
-              <button className="tail" disabled={!!busy || room < add} onClick={() => play(TAIL)}>
-                <strong>Tail it</strong><span>{room < add ? `Only ${sol(room > 0n ? room : 0n)} of Tail room left` : `${sol(tailHit)} back if it hits, ${gain(tailHit)}`}</span>
+              <button className="tail" disabled={!!busy || full} onClick={() => play(TAIL, tailAdd)}>
+                <strong>Tail it</strong><span>{full ? "The Tail side is full" : `${tailAdd < add ? `Last ${sol(tailAdd)} of room: ` : ""}${sol(tailHit)} back if it hits, ${gain(tailHit, tailAdd)}`}</span>
               </button>
-              <button className="fade" disabled={!!busy} onClick={() => play(FADE)}>
-                <strong>Fade it</strong><span>{sol(fadeWin)} back if it misses, {gain(fadeWin)}</span>
+              <button className="fade" disabled={!!busy} onClick={() => play(FADE, add)}>
+                <strong>Fade it</strong><span>{sol(fadeWin)} back if it misses, {gain(fadeWin, add)}</span>
               </button>
             </div>
+            {m.bond / 4n > 0n && room - tailAdd > 0n && <p className="hint">If it misses, one person who tailed is drawn to get {sol(m.bond / 4n < room - tailAdd ? m.bond / 4n : room - tailAdd)} SOL of the caller's bond.</p>}
             {!s.vaultOnRollup && !busy && <p className="hint">First tap makes a throwaway wallet with free devnet SOL. No extension, about 10 seconds.</p>}
           </>
         )}
@@ -177,7 +186,8 @@ function Result({ m, address }: { m: Market; address: string }) {
   return (
     <div className="result">
       {m.outcome === 3 ? <p className="state">No fair result, so everyone got their stake back.</p>
-        : <p className="state">It was {callText(m)}. {m.refund ? "Nobody took the other side, so all stakes went back." : m.outcome === 1 ? "The price touched the target. Tail takes the Fade pool." : "The price never touched the target. Fade splits the Tail stakes and half the caller's bond. The other half goes to the house pot."}</p>}
+        : <p className="state">It was {callText(m)}. {m.refund ? "Nobody took the other side, so all stakes went back." : m.outcome === 1 ? "The price touched the target. Tail takes the Fade pool." : "The price never touched the target. Fade splits the Tail stakes and half the caller's bond."}</p>}
+      {m.second.state > DRAW.none && <Second m={m} />}
       {guess && m.receiptsOk && <p className={right ? "mine up" : "mine"}>{right ? "You guessed it." : `You guessed ${COINS[+guess[0]].symbol} ${guess[1] === "1" ? "down" : "up"}.`}</p>}
       {m.receiptsOk && (r ? <p className="receipt">{r.ok ? "Receipt checks out: the opened call matches the fingerprint Solana has held since before the first bet." : "Receipt does not match."}</p> : <p className="receipt">Checking the receipt against Solana…</p>)}
       {m.receiptsOk && <PriceLine m={m} />}
@@ -187,6 +197,13 @@ function Result({ m, address }: { m: Market; address: string }) {
       </p>
     </div>
   );
+}
+
+/** After a miss, MagicBlock's VRF draws one of the people who trusted the caller. */
+function Second({ m }: { m: Market }) {
+  const { state, winner, prize } = m.second, you = state >= DRAW.drawn && winner.equals(me.publicKey);
+  if (state < DRAW.drawn) return <p className="second"><span className="busy">Drawing a second chance: {sol(prize)} SOL of the caller's bond, for one person who tailed.</span></p>;
+  return <p className={you ? "second you" : "second"}>{you ? `Second chance: the draw picked you. ${sol(prize)} SOL of the caller's bond is yours.` : <>Second chance: the draw picked {nameOf(winner)}, who gets {sol(prize)} SOL of the caller's bond.</>}</p>;
 }
 
 /** The price of the called coin, drawn only once the envelope is open. */

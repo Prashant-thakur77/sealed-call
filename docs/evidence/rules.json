@@ -1,8 +1,8 @@
 {
-  "at": "2026-12-22T01:40:09.617Z",
-  "market": "EV6RQU6Lv1rGXGePwwpGy2cR3p8p96VmaaoenM3fQvym",
-  "attempts": 13,
-  "rejected": 13,
+  "at": "2026-12-22T02:01:12.152Z",
+  "market": "BdC5RsYC11KFYHXKmWovFYZfo4688WbrDgnSQtXVUzwF",
+  "attempts": 16,
+  "rejected": 16,
   "results": [
     {
       "attempt": "back a call before it is sealed",
@@ -63,6 +63,21 @@
       "attempt": "claim before settlement",
       "rejected": true,
       "reason": "NotSettled"
+    },
+    {
+      "attempt": "ask for a second-chance draw on a live call",
+      "rejected": true,
+      "reason": "NoDraw"
+    },
+    {
+      "attempt": "answer the draw yourself instead of the VRF",
+      "rejected": true,
+      "reason": "error 2012"
+    },
+    {
+      "attempt": "collect a second chance you were not drawn for",
+      "rejected": true,
+      "reason": "NothingToClaim"
     },
     {
       "attempt": "back after the bell",

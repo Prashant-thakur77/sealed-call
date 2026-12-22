@@ -141,6 +141,8 @@ export async function back(market: PublicKey, side: number, amount: bigint) {
 }
 /** Winnings land in this wallet's balance on the rollup, so make sure there is one first. */
 export const claim = async (market: PublicKey) => { if (!state.vaultOnRollup) await getPlayMoney(() => {}); return send(await rollup(), [await ix.claim(me.publicKey, market)], [me]); };
+export const askDraw = async (market: PublicKey) => send(await rollup(), [await ix.askDraw(me.publicKey, market)], [me]);
+export const claimSecondChance = async (market: PublicKey) => { if (!state.vaultOnRollup) await getPlayMoney(() => {}); return send(await rollup(), [await ix.claimSecondChance(me.publicKey, market)], [me]); };
 export const saveToSolana = async (m: MarketHead) => send(await rollup(), [await ix.commitRecord(me.publicKey, m.address, m.call)], [me]);
 export const rescue = async (market: PublicKey) => send(await rollup(), [await ix.rescue(me.publicKey, market)], [me]);
 

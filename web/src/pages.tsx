@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { COINS, LONG, PROGRAM_ID, SHORT, minTargetBps, type MarketHead } from "../../client/index.ts";
+import { COINS, DRAW, LONG, PROGRAM_ID, SHORT, drawnTailer, minTargetBps, type MarketHead } from "../../client/index.ts";
 import { HOUSE } from "../../client/house.ts";
 import { cashOut, checkReceipt, explorer, getPlayMoney, lamports, loadMarket, me, myBets, nameOf, sealCall, secretKey, shortKey, sol, useChain } from "./chain.ts";
 import { callText, pct, price } from "./Envelope.tsx";
 import { Link, Out, Row, Table, errorText, go, isStalled, paidTo, useNow } from "./ui.tsx";
 import { Replay } from "./Replay.tsx";
 import rules from "../../docs/evidence/rules.json";
-import before from "../../docs/evidence/sidechannel-before.json"; import after from "../../docs/evidence/sidechannel-after.json";
+import { bestGuess as leaky, calls as leakyCalls } from "../../docs/evidence/sidechannel-noise.json";
+import { bestGuess as fixed, calls as fixedCalls, shuffledMedian as chance } from "../../docs/evidence/sidechannel-fixed.json";
+import { cases, differentTotals } from "../../docs/evidence/constant-live.json";
 import attack from "../../docs/evidence/attack.json";
 
 /** Which call to put on the table: one you can still join, else one being watched, else the last one opened.
@@ -50,7 +52,7 @@ export function Home() {
             <li><b>Seal</b><span>One signature. The call goes to a private rollup, encrypted. Solana keeps only its fingerprint.</span></li>
             <li><b>Tail or fade</b><span>Say it hits, or say it misses. Nobody can see what it is.</span></li>
             <li><b>Bell</b><span>An onchain clock takes one price for everyone.</span></li>
-            <li><b>Open</b><span>The clock opens the envelope and the winners are paid. No one can refuse.</span></li>
+            <li><b>Open</b><span>The clock opens the envelope and the winners are paid. If the call missed, a random draw hands one person who tailed part of the caller's bond.</span></li>
           </ol>
         </div>
       </section>
@@ -118,6 +120,7 @@ export function CallPage({ address }: { address: string }) {
                 {m.lockTs > 0 && <><dt>Price taken</dt><dd>{m.lockTs - m.bellTs <= 0 ? "In the same second as the bell" : `${m.lockTs - m.bellTs} s after the bell`}, slot {m.lockSlot.toLocaleString("en-US")}</dd></>}
                 <dt>Clock</dt><dd>{m.ticks} checks, longest gap {m.maxTickGapS} s</dd>
                 {m.receiptsOk && <><dt>Entry, exit</dt><dd>{price(m.entryPrice)}, {price(m.exitPrice)}</dd><dt>Smallest target allowed</dt><dd>{pct(m.minTargetBps)}, set by this coin's own volatility</dd></>}
+                {m.second.state >= DRAW.drawn && <><dt>Second chance, {sol(m.second.prize)} SOL</dt><dd>{nameOf(m.second.winner)}. {drawnTailer(m.positions, m.second.randomness)?.equals(m.second.winner) ? "Your browser gets the same name from the randomness" : "The randomness gives a different name"}</dd><dt>Randomness, from MagicBlock's VRF</dt><dd className="hex">{Array.from(m.second.randomness, (b) => b.toString(16).padStart(2, "0")).join("")}</dd></>}
               </dl>
               <p className="links">
                 <Out href={explorer("address", m.address.toBase58())}>Market on Solana</Out><Out href={explorer("address", m.address.toBase58(), "rollup")}>Market on the rollup</Out><Out href={explorer("address", m.crank.toBase58(), "rollup")}>Its clock</Out>
@@ -172,7 +175,7 @@ export function Seal() {
           <fieldset disabled={busy}>
             <legend>Your bond</legend>
             <div className="chips">{[0.05, 0.1, 0.25].map((b) => <button type="button" key={b} className={bond === b ? "chip on" : "chip"} aria-pressed={bond === b} onClick={() => setBond(b)}>{b} SOL</button>)}</div>
-            <p className="hint">Miss, and you lose it: half to the people who faded you, half to the house pot. Followers can tail up to {bond / 2} SOL in total, so fading your own call never pays.</p>
+            <p className="hint">Miss, and you lose it: half to the people who faded you, a share to one of those who trusted you, drawn at random, and the rest to the house pot. Followers can tail up to {bond / 2} SOL in total, so fading your own call never pays.</p>
           </fieldset>
         </form>
         <div className="letter-card">
@@ -230,7 +233,7 @@ export function CallerPage({ who }: { who: string }) {
   );
 }
 
-const right = (d: { guessByMean: number | null; calls: number }) => Math.round((d.guessByMean ?? 0) * d.calls);
+const whole = (x: number) => `${Math.round(x * 100)}%`;
 export function Proof() {
   const s = useChain();
   const done = [...s.heads.values()].filter((m) => m.status === 3 && m.receiptsOk && m.commitment);
@@ -255,7 +258,8 @@ export function Proof() {
           <tr><td>The program itself, inside the enclave</td><td>Reads it</td><td>Writes it</td></tr>
         </tbody></table>
         <h2 className="gap">A leak we found and closed</h2>
-        <p>Rollup transactions show how much compute they used, and one side of the price check costs slightly more. That was enough to guess {right(before)} of {before.calls} calls. Every tick now burns a random amount, and the same guess got {right(after)} of {after.calls}.</p>
+        <p>Rollup transactions show how much compute they used, and one side of the price check cost slightly more. We added random noise, then found a way round it that told up from down {whole(leaky)} of the time over {leakyCalls} calls.</p>
+        <p>So the check now does the same work for every call. On the live program, {cases} different sealed calls use {differentTotals === 1 ? "exactly the same compute" : `${differentTotals} amounts of compute`}. The same attack on {fixedCalls} newer calls gets {whole(fixed)}, and {whole(chance)} on shuffled answers.</p>
         <h2 className="gap">What this can't promise</h2>
         <ul className="plain">
           <li>The caller remembers what they sealed. They can tell people.</li>

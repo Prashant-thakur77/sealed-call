@@ -10,19 +10,25 @@ Two controls show that the test can fail. The hostile program does read an ordin
 
 ## Breaking the rules
 
-`npm run rules` tries 13 moves that would help a cheat, such as sealing twice, backing after the bell, cancelling the clock, or claiming before settlement. All 13 were refused.
+`npm run rules` tries 16 moves that would help a cheat, such as sealing twice, backing after the bell, cancelling the clock, answering the draw in place of the VRF, or claiming before settlement. All 16 were refused.
 
 ## Checking settled calls
 
-`npm run verify` reads every settled call under the current rules, rebuilds its hash from the opened fields, and compares it with the one written to Solana before betting opened. On the saved run that was 24 calls: 8 hits and 16 misses, all matching. A reveal we tampered with was rejected. All 70 stakes used a price locked in the same second as the bell. The clock made 2,702 checks, and the longest gap between two was 1 second.
+`npm run verify` reads every settled call under the current rules, rebuilds its hash from the opened fields, and compares it with the one written to Solana before betting opened. On the saved run that was 94 calls: 28 hits and 66 misses, all matching. A reveal we tampered with was rejected. All 295 stakes used a price locked in the same second as the bell. The clock made 11,196 checks, and the longest gap between two was 2 seconds. It also redid 6 second-chance draws from their stored randomness and got the same winner each time.
 
 ## The compute leak
 
-Rollup transactions show how much compute they used. Before the fix, the spread across a call's ticks was 13 units, small enough for the up and down branches to stand apart. Guessing the direction from the mean got 7 of 10 calls.
+Rollup transactions show how much compute they used. In the first version, the price check took one branch for "up" and another for "down", a few units apart.
 
-Now `blur` burns an amount seeded by the secret salt on every tick. The median spread is 13,748 units, and the same guess got 13 of 24.
+The first fix, `blur`, burned a random amount on every tick, seeded by the call's secret salt. That made the average useless, so we thought it was done. But the noise was a loop, and each turn of the loop cost 14 units. Divide by 14, keep the remainder, and the noise is gone. `npm run sidechannel` does this for every step size from 2 to 64, lines each call up on its own ticks before the bell, learns from the other calls and guesses this one. On 66 calls with noise only (24 up, 42 down) it told up from down with 96% balanced accuracy, at step 56. The best that shuffled labels usually manage is 66%.
 
-These are small samples. The second one has 5 up calls and 19 down, because the bots called down more often that night, so always saying "down" would have scored better than the leak. The result shows that this signal no longer helps. It doesn't prove that no other one exists.
+The second fix removes the difference itself. Every tick reads all three price feeds, and the target check has no branch and no division. The noise now comes from the length of a hash as well, which moves the total one unit at a time.
+
+`npm run constant` tests that directly. It downloads the program that is live on devnet, runs it in a local runtime, and gives it 150 sealed calls with the same salt and slot: every coin and side, 5 targets, 5 price moves. The old program used 7 different amounts of compute. The live one uses 1. Over 3,000 slots its noise is close to even for every step size, with a worst ratio of 1.29 where a fair die gives 1.
+
+The live attack agrees. On 18 calls made after the fix (11 up, 7 down) it gets 81%, and shuffled labels get 81%.
+
+This covers the ticks that watch a call, which is where the leak was. The transaction that seals a call also depends on its fields; it does the same work for each coin and adds the same noise, but we have not measured it as closely.
 
 ## How often a fair call hits
 
@@ -30,7 +36,9 @@ The smallest target allowed is 0.7 times a coin's one-minute volatility, scaled 
 
 ## What went wrong on the way
 
-In the first version, a caller's bond went to the tailers on a miss, so tailing could barely lose. The half-bond penalty replaced that.
+In the first version, a caller's bond went to the tailers on a miss, so tailing could barely lose. Now half the bond goes to the faders, and one tailer is drawn for a capped share of the rest.
+
+Early house calls used targets up to a third above the minimum. Only about a quarter of them hit, so fading was the obvious bet. The bots now use the smallest target allowed.
 
 The crank first had a cancel authority, so a caller could have stopped a losing round. It now has none, and `rescue` refunds everyone if a clock ever stalls for three minutes.
 
