@@ -134,7 +134,8 @@ export async function back(market: PublicKey, side: number, amount: bigint) {
   const sig = await send(await rollup(), [await ix.back(me.publicKey, market, side, amount)], [me]);
   return { sig, ms: Math.round(performance.now() - t) };
 }
-export const claim = async (market: PublicKey) => send(await rollup(), [await ix.claim(me.publicKey, market)], [me]);
+/** Winnings land in this wallet's balance on the rollup, so make sure there is one first. */
+export const claim = async (market: PublicKey) => { if (!state.vaultOnRollup) await getPlayMoney(() => {}); return send(await rollup(), [await ix.claim(me.publicKey, market)], [me]); };
 export const saveToSolana = async (m: MarketHead) => send(await rollup(), [await ix.commitRecord(me.publicKey, m.address, m.call)], [me]);
 export const rescue = async (market: PublicKey) => send(await rollup(), [await ix.rescue(me.publicKey, market)], [me]);
 
@@ -157,7 +158,8 @@ export async function sealCall(c: NewCall, step: Step): Promise<string> {
     .catch(() => { throw new Error("The rollup didn't accept this call, so nobody can bet on it. Your bond comes back from the call's page a few minutes after its bell."); });
   if (!ready) return market.toBase58();
   remember(market.toBase58(), { coin: c.coin, side: c.side, targetBps: c.targetBps, create });
-  refreshMoney();
+  // Open a balance on the rollup in the background, ready for the winnings.
+  if (!state.vaultOnRollup) getPlayMoney(() => {}).catch(() => {}); else refreshMoney();
   return market.toBase58();
 }
 export interface MyCall { coin: number; side: number; targetBps: number; create: string }

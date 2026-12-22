@@ -44,7 +44,7 @@ export function Table({ address, headline }: { address: string; headline?: React
   useEffect(() => {
     if (!m || m.status !== 3 || !mine.some((p) => !p.claimed) || claimed.current === address) return;
     claimed.current = address;
-    claim(m.address).then(refreshMoney).catch((e) => setError(errorText(e)));
+    claim(m.address).then(refreshMoney).catch((e) => { claimed.current = ""; setError(errorText(e)); });
   }, [m?.status, mine.length]);
   const play = useCallback(async (side: number) => {
     if (!m) return;
@@ -71,7 +71,7 @@ export function Table({ address, headline }: { address: string; headline?: React
       <div className="env-wrap"><Envelope m={m} left={left} share={share} from={nameOf(m.caller)} /></div>
       <div className="table-side">
         {headline}
-        <p className="who">Called by <Link to={`/caller/${m.caller.toBase58()}`}>{nameOf(m.caller)}</Link>{isHouse(m.caller) && !/bot$/.test(nameOf(m.caller)) ? " (bot)" : ""}, with {sol(m.bond)} SOL of their own on it.</p>
+        <p className="who">Called by <Link to={`/caller/${m.caller.toBase58()}`}>{ownCall ? "you" : nameOf(m.caller)}</Link>{isHouse(m.caller) && !/bot$/.test(nameOf(m.caller)) ? " (bot)" : ""}, with {sol(m.bond)} SOL of {ownCall ? "your" : "their"} own on it.</p>
         <div className="pools" aria-label="Money on each side">
           <div className="pool-bar"><i style={{ width: `${(Number(m.tailPool) / total) * 100}%` }} /></div>
           <div className="pool-key"><span><b>{sol(m.tailPool)}</b> says it hits</span><span><b>{sol(m.fadePool)}</b> says it misses</span></div>
@@ -98,7 +98,7 @@ export function Table({ address, headline }: { address: string; headline?: React
         {(m.status === 1 || m.status === 2) && <p className="state">Everyone got the same price at the bell. The clock checks the target every second: {Math.max(0, m.ticks)} checks so far. If it's touched, the envelope opens early.</p>}
         {isStalled(m, t) && <p className="state">This call's clock stopped. <button className="text" onClick={() => rescue(m.address).catch((e) => setError(errorText(e)))}>Refund everyone</button></p>}
         {mine.length > 0 && m.status < 3 && !ownCall && <p className="mine">Your stake: {mine.map((p) => `${p.side === TAIL ? "Tail" : "Fade"} ${sol(p.amount)}`).join(", ")} SOL</p>}
-        {m.status === 3 && <Result m={m} put={put} won={won} />}
+        {m.status === 3 && <Result m={m} put={put} won={won} paid={mine.every((p) => p.claimed)} />}
         <p className="live" role="status">{busy ? <span className="busy">{busy}…</span> : note}</p>
         {error && <p className="error" role="alert">{error}</p>}
         <Snoop m={m} />
@@ -107,7 +107,7 @@ export function Table({ address, headline }: { address: string; headline?: React
   );
 }
 
-function Result({ m, put, won }: { m: Market; put: bigint; won: bigint }) {
+function Result({ m, put, won, paid }: { m: Market; put: bigint; won: bigint; paid: boolean }) {
   const [r, set] = useState<Awaited<ReturnType<typeof checkReceipt>> | null>(null), [saved, setSaved] = useState("");
   useEffect(() => { set(null); if (m.receiptsOk) checkReceipt(m).then(set).catch(() => {}); }, [m.address.toBase58()]);
   const net = won - put;
@@ -115,7 +115,7 @@ function Result({ m, put, won }: { m: Market; put: bigint; won: bigint }) {
     <div className="result">
       {m.outcome === 3 ? <p className="state">No fair result, so everyone got their stake back.</p>
         : <p className="state">It was {callText(m)}. {m.refund ? "Nobody took the other side, so all stakes went back." : m.outcome === 1 ? "The price touched the target. Tail takes the Fade pool." : "The price never touched the target. Fade splits the Tail stakes and half the caller's bond. The other half goes to the house pot."}</p>}
-      {put > 0n && <p className={net >= 0n ? "mine up" : "mine"}>{net > 0n ? `You won ${sol(net)} SOL.` : net === 0n ? "You broke even." : `You lost ${sol(-net)} SOL.`} {sol(won)} came back to your balance.</p>}
+      {put > 0n && <p className={net >= 0n ? "mine up" : "mine"}>{net > 0n ? `You won ${sol(net)} SOL.` : net === 0n ? "You broke even." : `You lost ${sol(-net)} SOL.`} {won === 0n ? "" : paid ? `${sol(won)} is back in your balance.` : `Paying ${sol(won)} into your balance…`}</p>}
       {m.receiptsOk && (r ? <p className="receipt">{r.ok ? "Receipt checks out: the opened call matches the fingerprint Solana has held since before the first bet." : "Receipt does not match."}</p> : <p className="receipt">Checking the receipt against Solana…</p>)}
       {m.receiptsOk && <PriceLine m={m} />}
       <p className="links">

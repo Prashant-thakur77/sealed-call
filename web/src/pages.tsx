@@ -4,6 +4,7 @@ import { HOUSE } from "../../client/house.ts";
 import { cashOut, checkReceipt, explorer, getPlayMoney, lamports, me, nameOf, sealCall, secretKey, shortKey, sol, useChain } from "./chain.ts";
 import { pct, price } from "./Envelope.tsx";
 import { Link, Out, Row, Table, errorText, go, isStalled, useNow } from "./ui.tsx";
+import { Replay } from "./Replay.tsx";
 import rules from "../../docs/evidence/rules.json";
 import attack from "../../docs/evidence/attack.json";
 
@@ -31,7 +32,7 @@ export function Home() {
   return (
     <>
       <section className="band blue">
-        {cur ? <Table address={cur} headline={headline} /> : (
+        {cur && s.online ? <Table address={cur} headline={headline} /> : s.loaded && !s.online ? <Replay headline={<>{headline}<p className="error">Can't reach the devnet rollup right now. Retrying every 20 seconds.</p></>} /> : (
           <div className="table"><div className="env-wrap placeholder" /><div className="table-side">{headline}<p>{!s.loaded ? "Finding calls on the rollup…" : s.online ? "No calls on the table right now. Seal the first one." : "Can't reach the rollup. Retrying every 20 seconds."}</p><Link to="/seal" className="cta">Seal a call</Link></div></div>
         )}
       </section>
@@ -41,6 +42,7 @@ export function Home() {
             <h2>Why seal it?</h2>
             <p>Follow a crypto caller and you buy after they did. By the time the post goes up, you are the one they sell to. In a study of about 36,000 influencer tweets, the tokens they pushed were up 1.83% after a day and down 19% after three months.<sup><Out href="https://www.library.hbs.edu/working-knowledge/when-celebrity-crypto-influencers-rake-in-cash-investors-lose-big">source</Out></sup></p>
             <p>Here the caller locks the coin, the side and the target first, puts their own money on it, and can't edit, delete or cancel. You bet on whether they're right. Everyone gets the same price, at the same second.</p>
+            <p><Link to="/replay">Watch a recorded round</Link></p>
           </div>
           <ol className="steps">
             <li><b>Seal</b><span>One signature. The call goes to a private rollup, encrypted. Solana keeps only its fingerprint.</span></li>
@@ -184,6 +186,10 @@ export function Seal() {
       </div>
     </section>
   );
+}
+
+export function ReplayPage() {
+  return <section className="band blue"><Replay headline={<h1 className="small">One round, start to finish.</h1>} /></section>;
 }
 
 export function CallerPage({ who }: { who: string }) {

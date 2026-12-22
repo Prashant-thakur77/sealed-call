@@ -4,7 +4,7 @@ import "@fontsource-variable/archivo/wdth.css";
 import "./style.css";
 import { PROGRAM_ID } from "../../client/index.ts";
 import { explorer, me, sol, start, useChain } from "./chain.ts";
-import { CallPage, CallerPage, Home, Proof, Seal, Wallet } from "./pages.tsx";
+import { CallPage, CallerPage, Home, Proof, ReplayPage, Seal, Wallet } from "./pages.tsx";
 import { Link, Out } from "./ui.tsx";
 
 function usePath() {
@@ -16,7 +16,7 @@ function App() {
   const path = usePath(), s = useChain(), [, a, b] = path.split("/");
   useEffect(start, []);
   useEffect(() => { document.title = a === "seal" ? "Seal a call" : a === "proof" ? "Sealed Call proof" : a === "wallet" ? "Your play money" : "Sealed Call"; }, [a]);
-  const page = a === "seal" ? <Seal /> : a === "proof" ? <Proof /> : a === "wallet" ? <Wallet /> : a === "call" && b ? <CallPage key={b} address={b} /> : a === "caller" && b ? <CallerPage key={b} who={b} /> : <Home />;
+  const page = a === "seal" ? <Seal /> : a === "proof" ? <Proof /> : a === "wallet" ? <Wallet /> : a === "replay" ? <ReplayPage /> : a === "call" && b ? <CallPage key={b} address={b} /> : a === "caller" && b ? <CallerPage key={b} who={b} /> : <Home />;
   return (
     <>
       <a className="skip" href="#main">Skip to the call</a>

@@ -46,6 +46,7 @@ main > .blue:only-child { min-height: calc(100vh - 150px); }
 .sides strong { font-size: clamp(1.5rem, 1.1rem + 1.3vw, 2.1rem); font-stretch: 118%; font-weight: 800; line-height: 1; } .sides span { font-size: .95rem; line-height: 1.3; }
 .tail { background: var(--yellow); color: var(--ink); } .fade { background: var(--ink); color: #fff; }
 .sides button:disabled { opacity: 1; filter: saturate(.55) brightness(.86); }
+.tag { background: #fff; color: var(--ink); font-weight: 700; padding: 6px 12px; border-radius: 6px; width: fit-content; }
 .hint, .fine { font-size: .95rem; margin: .5em 0 0; } .state { font-size: 1.12rem; }
 .mine { font-weight: 700; font-size: 1.12rem; } .mine.up { background: var(--yellow); color: var(--ink); padding: 10px 14px; border-radius: 8px; width: fit-content; }
 .live { min-height: 1.5em; margin: .7em 0 .3em; font-weight: 600; } .busy::before { content: ""; display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: var(--yellow); margin-right: .5em; animation: beat .8s infinite alternate; }
