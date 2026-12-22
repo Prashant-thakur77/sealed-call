@@ -35,7 +35,7 @@ export function Envelope({ m, left, share, from }: { m: MarketHead; left: number
           <rect x="66" y="112" width="468" height="318" rx="6" fill="#fff" stroke="#c9ceff" strokeWidth="2" />
           {opened && (
             <g className="letter-ink" textAnchor="middle">
-              <text x="300" y="186" className="big" style={{ fontSize: Math.min(56, 660 / call.length) }}>{call}</text>
+              <text x="300" y="186" className="big" style={{ fontSize: Math.min(56, 590 / call.length) }}>{call}</text>
               <text x="300" y="228" className="mid">{price(m.entryPrice)} at the bell, {price(m.exitPrice)} at the end</text>
             </g>
           )}

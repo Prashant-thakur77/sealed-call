@@ -13,3 +13,4 @@ dist/
 .wrangler/
 *.log
 .DS_Store
+video/

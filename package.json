@@ -12,6 +12,7 @@
     "attack": "tsx scripts/attack.ts",
     "rules": "tsx scripts/rules.ts",
     "typecheck": "tsc -p .",
+    "test": "vitest run",
     "dev": "vite",
     "build": "vite build",
     "house": "tsx house/local.ts",

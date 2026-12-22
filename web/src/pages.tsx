@@ -6,6 +6,7 @@ import { pct, price } from "./Envelope.tsx";
 import { Link, Out, Row, Table, errorText, go, isStalled, useNow } from "./ui.tsx";
 import { Replay } from "./Replay.tsx";
 import rules from "../../docs/evidence/rules.json";
+import before from "../../docs/evidence/sidechannel-before.json"; import after from "../../docs/evidence/sidechannel-after.json";
 import attack from "../../docs/evidence/attack.json";
 
 /** Which call to put on the table: one you can still join, else one being watched, else the last one opened. */
@@ -205,6 +206,7 @@ export function CallerPage({ who }: { who: string }) {
   );
 }
 
+const right = (d: { guessByMean: number | null; calls: number }) => Math.round((d.guessByMean ?? 0) * d.calls);
 export function Proof() {
   const s = useChain();
   const done = [...s.heads.values()].filter((m) => m.status === 3 && m.receiptsOk && m.commitment);
@@ -228,11 +230,14 @@ export function Proof() {
           {["Anyone on Solana", "Anyone on the rollup", "Followers", "The caller", "Another program"].map((w) => <tr key={w}><td>{w}</td><td>Hidden</td><td>Public</td></tr>)}
           <tr><td>The program itself, inside the enclave</td><td>Reads it</td><td>Writes it</td></tr>
         </tbody></table>
+        <h2 className="gap">A leak we found and closed</h2>
+        <p>Rollup transactions show how much compute they used, and one side of the price check costs slightly more. That was enough to guess {right(before)} of {before.calls} calls. Every tick now burns a random amount, and the same guess got {right(after)} of {after.calls}.</p>
         <h2 className="gap">What this can't promise</h2>
         <ul className="plain">
           <li>The caller remembers what they sealed. They can tell people.</li>
           <li>Privacy rests on the rollup's secure hardware (Intel TDX), run by MagicBlock. If that breaks, sealed calls can be read. They still can't be changed: the fingerprint is on Solana.</li>
           <li>Someone rich enough to move SOL, BTC or ETH could push a price to a target. That's why there are no small coins and the smallest target follows volatility.</li>
+          <li>We can still upgrade the program while it's on devnet.</li>
           <li>Devnet only. The house bots are ours and are labelled.</li>
         </ul>
         <p className="links"><Out href={explorer("address", PROGRAM_ID.toBase58())}>Program on Solana</Out><Out href="https://github.com/Prashant-thakur77/sealed-call">Source code</Out></p>
