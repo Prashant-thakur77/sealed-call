@@ -41,7 +41,7 @@ mkdirSync("docs/charts", { recursive: true });
   const t = run("touch"), m = [0.4, 0.5, 0.6, 0.7, 0.8, 1, 1.5, 2]; let s = "";
   ["SOL", "BTC", "ETH"].forEach((c, i) => {
     const X = 66 + i * 268, x = (v: number) => X + ((v - 0.4) / 1.6) * 208, y = (v: number) => 288 - v * 280, at = (k: number) => t.hitRateByMultiplier[c][String(k)];
-    s += text(X, 110, c, { bold: true, size: 16 });
+    s += text(X, 100, c, { bold: true, size: 16 });
     for (const v of [0, 0.2, 0.4, 0.6]) s += line(X, y(v), X + 208, y(v)) + (i ? "" : text(X - 8, y(v) + 5, pct(v), { size: 13, fill: QUIET, at: "end" }));
     for (const v of [0.5, 1, 1.5, 2]) s += text(x(v), 310, `${v}x`, { size: 13, fill: QUIET, at: "middle" });
     s += `<polyline fill="none" stroke="${BLUE}" stroke-width="2.5" stroke-linejoin="round" points="${m.map((k) => `${x(k).toFixed(1)},${y(at(k)).toFixed(1)}`).join(" ")}"/><circle cx="${x(0.5)}" cy="${y(at(0.5))}" r="6" fill="${BLUE}" stroke="#fff" stroke-width="2"/>` + text(x(0.5) + 12, y(at(0.5)) - 8, `${(at(0.5) * 100).toFixed(1)}%`, { bold: true });
