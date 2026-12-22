@@ -1,0 +1,424 @@
+{
+ "at": "2026-12-22T00:41:12.015Z",
+ "calls": 24,
+ "verified": 24,
+ "hit": 8,
+ "missed": 16,
+ "void": 0,
+ "stakesAtOnePrice": 70,
+ "bellToLockMaxS": 0,
+ "lockedInTheBellSecond": 24,
+ "clockChecks": 2702,
+ "longestGapS": 1,
+ "tamperedRevealRejected": true,
+ "rows": [
+  {
+   "address": "8VASL8r5nhYHLhhCdooghJ482HT4V42WdP7NeWDFEb4S",
+   "call": "ETH down 4bps",
+   "outcome": "hit",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 96,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "45sXtuDHahs6FDNyyKVPHv1DhKvryrXpZU5zoP65eaJo",
+   "call": "BTC up 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 135,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "DBmq2N5a41PerAAYzHJUFPacjVvNB1AZ2MQWQ68zd4CZ",
+   "call": "BTC up 6bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 135,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "6evxhAQ4c4Vhg9kuSFL4HD3GoqkEFZiVVnB4BUkm97EM",
+   "call": "ETH down 4bps",
+   "outcome": "hit",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 96,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "9ANLboQpwxYFgpKbd8g5orSPGYyPeXAqcgomWhf89ofF",
+   "call": "BTC down 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 135,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "CKaTuW4XamhzAf9NfCShVqgNnxLDhmSkPK5Wt4jaDXWm",
+   "call": "ETH up 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 135,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "9GNAMjFNYv9AUhk4sVe4HSRTLZZbFaNEd6psvmyUheAa",
+   "call": "BTC down 4bps",
+   "outcome": "hit",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 78,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "5eXVvjhaJnjUX46MK3BcNWLL2FDPqYK6FZ2RjvwMiTB4",
+   "call": "ETH down 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 135,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "7fw3ZfxPVdeP59m8uD5kW6VgqdL3NrUyYKShcPZmft8n",
+   "call": "SOL down 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 135,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "5v5hNJr93s3DJCrSUce7XT7D5KfnuFBU2LBFLVKBpQS9",
+   "call": "BTC down 4bps",
+   "outcome": "hit",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 67,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "8vjGZJTaG9ACN46DmwS1tLBJtGzfz7CUyKRPmkZUUaW3",
+   "call": "ETH down 4bps",
+   "outcome": "hit",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 132,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "FpYtCKxwEegyC5ypE1mdPb3C4ddTV6GWjhSVPnW7maw",
+   "call": "BTC down 4bps",
+   "outcome": "hit",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 79,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "ANe8HTGRt97gDhYZ7Gguud2SSUnDertER67jsJnoQTnh",
+   "call": "BTC down 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 132,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "6WxfZkAbzxR6bXxQp6LrFz69bjbzYoTFNPWP1wk6XAQ9",
+   "call": "SOL up 3bps",
+   "outcome": "missed",
+   "backers": 5,
+   "bellToLockS": 0,
+   "ticks": 70,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "E97QWTjvtBEEWNeqaR2Jp7ghTzrTE2xjoW2b2N9hzff5",
+   "call": "ETH down 321bps",
+   "outcome": "missed",
+   "backers": 1,
+   "bellToLockS": 0,
+   "ticks": 130,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "Bo9otvYaJjyjhyh1Ur7SSA84TVP2K21GENbCdvzH1mQY",
+   "call": "BTC down 3bps",
+   "outcome": "missed",
+   "backers": 1,
+   "bellToLockS": 0,
+   "ticks": 60,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "5xSyhLxGYUQvKze6qzp5E9iZKAfUJHku7kvrXomjfzbM",
+   "call": "BTC down 4bps",
+   "outcome": "hit",
+   "backers": 2,
+   "bellToLockS": 0,
+   "ticks": 117,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "9drPJAzcGxyiqLZEv4e8VEq1m7RaBSypzutgqn1mt4fH",
+   "call": "BTC down 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 133,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "5Mvv7BpYWnap9hYmnXjAKai7TTbf2ARotECGGuqu3rBW",
+   "call": "BTC down 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 132,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "DiCHZTxLAJPxxSNoHF5yY8yaSVPw1YkBAzYtyH5vfDUa",
+   "call": "ETH down 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 133,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "HcgD8RJpezCeBbQuYFNBUzyqPrNFapVo61bmakeNnH6z",
+   "call": "SOL down 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 134,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "14mKcfCYDcubzKLKxQQC3E8yBjL933FPS3M1FvYQvPBC",
+   "call": "ETH up 4bps",
+   "outcome": "missed",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 135,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "9amxnoeJFifgh8RyowNwmj5ryB1sFwboCiVk7pNvNQgW",
+   "call": "ETH down 3bps",
+   "outcome": "missed",
+   "backers": 4,
+   "bellToLockS": 0,
+   "ticks": 68,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  },
+  {
+   "address": "C4fye7K2vaa6XNKektZAwngEtaXqaJ7i1wZWPLaaxsPW",
+   "call": "SOL down 4bps",
+   "outcome": "hit",
+   "backers": 3,
+   "bellToLockS": 0,
+   "ticks": 100,
+   "maxGapS": 1,
+   "ok": true,
+   "checks": {
+    "fingerprint": true,
+    "outcome": true,
+    "oneEntryPrice": true,
+    "target": true,
+    "money": true
+   }
+  }
+ ]
+}

@@ -1,7 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/archivo/wdth.css";
-import "./style.css";
 import { PROGRAM_ID } from "../../client/index.ts";
 import { explorer, me, sol, start, useChain } from "./chain.ts";
 import { CallPage, CallerPage, Home, Proof, ReplayPage, Seal, Wallet } from "./pages.tsx";

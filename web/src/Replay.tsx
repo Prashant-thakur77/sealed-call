@@ -17,7 +17,7 @@ export function Replay({ headline }: { headline?: ReactNode }) {
       <div className="env-wrap"><Envelope m={m} left={left} share={left / 8} from="a recorded caller" /></div>
       <div className="table-side">
         {headline}
-        <p className="tag">Recorded on devnet, 22 December 2026. Played faster than it happened.</p>
+        <p className="tag">Recorded on devnet, 22 Dec 2026, and sped up</p>
         <p className="state">{status === 0 ? "The call is sealed. Nobody can read it. Followers tail it or fade it." : status === 1 ? "The bell rang. Everyone has the same price, and the clock checks the target every second." : `It was ${callText(real)}: ${price(real.entryPrice)} to ${price(real.exitPrice)}. It hit, so Tail split the ${sol(real.fadePool)} SOL Fade pool.`}</p>
       </div>
     </div>
