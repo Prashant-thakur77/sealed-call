@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "license": "MIT",
+  "homepage": "https://sealedcall.prashantthakur.dev",
   "description": "Tail or fade a sealed crypto call on a MagicBlock Private Ephemeral Rollup",
   "scripts": {
     "build:program": "anchor build --ignore-keys -p sealed_call && cargo build-sbf --arch v3 --tools-version v1.59 --sbf-out-dir target/v3 --manifest-path programs/sealed-call/Cargo.toml",
@@ -21,7 +23,8 @@
     "sidechannel": "tsx scripts/sidechannel.ts",
     "constant": "tsx scripts/constant.ts",
     "bots": "tsx scripts/bots.ts",
-    "bench": "tsx bench/touch.ts"
+    "bench": "tsx bench/touch.ts",
+    "charts": "tsx scripts/charts.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.32.1",

@@ -1471,6 +1471,18 @@ mod tests {
     fn pools(hit: bool, bond: u64, t: u64, f: u64) -> Pools {
         Pools { hit, refund: false, bond, tail_followers: t, fade: f, cut: if hit { f * CALLER_CUT_PCT / 100 } else { 0 } }
     }
+    /// The worked example in the README: bond 0.30, followers tail 0.05, faders 0.20.
+    #[test]
+    fn readme_example() {
+        let (bond, tail, fade) = (300_000_000u64, 50_000_000u64, 200_000_000u64);
+        let hit = pools(true, bond, tail, fade);
+        assert_eq!(hit.payout(TAIL, bond).unwrap() + hit.cut, 474_285_714); // caller 0.474
+        assert_eq!(hit.payout(TAIL, tail).unwrap(), 75_714_285); // tailer 0.076
+        let miss = pools(false, bond, tail, fade);
+        assert_eq!(miss.payout(FADE, fade).unwrap(), 400_000_000);
+        assert_eq!(penalty_of(bond), 150_000_000);
+        assert_eq!(prize_of(bond, tail).min(tail), 50_000_000); // the drawn tailer gets 0.05 back
+    }
     #[test]
     fn hit_pays_tail_and_the_caller() {
         let p = pools(true, 2_000_000_000, 1_000_000_000, 3_000_000_000);
