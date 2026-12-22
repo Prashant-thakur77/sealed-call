@@ -1,0 +1,108 @@
+// The house: three bot callers and two bot followers that keep the table busy.
+// Stateless. Everything it needs is read from the chain, so it can stop and start at any time.
+import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram } from "@solana/web3.js";
+import nacl from "tweetnacl";
+import { BASE_RPC, COINS, FADE, LONG, PROGRAM_ID, SHORT, TAIL, TEE_RPC, callPda, commitmentOf, decodeMarket, decodePrice, decodeVolbook, ix, listMarkets, marketPda, minTargetBps, potPda, retry, send, teeToken, vaultPda, volbookPda, type MarketHead } from "../client/index.ts";
+
+export interface HouseKeys { momentum: number[]; contrarian: number[]; coinflip: number[]; "fan-a": number[]; "fan-b": number[] }
+const SOL = LAMPORTS_PER_SOL, BOND = 0.2 * SOL, BELL = 75, HORIZON = 60;
+const IDLE_GAP = 15 * 60; // with nobody on the site, one call every 15 minutes
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?: string; always?: boolean }) {
+  const kp = Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, Keypair.fromSecretKey(Uint8Array.from(v))])) as Record<keyof HouseKeys, Keypair>;
+  const callers = [kp.momentum, kp.contrarian, kp.coinflip], fans = [kp["fan-a"], kp["fan-b"]], all = [...callers, ...fans];
+  const base = new Connection(BASE_RPC, "confirmed"), er = new Connection(TEE_RPC, "confirmed");
+  const signedIn = new Map<string, Connection>();
+  const as = async (k: Keypair) => {
+    const id = k.publicKey.toBase58();
+    if (!signedIn.has(id)) signedIn.set(id, new Connection(`${TEE_RPC}?token=${await teeToken(k.publicKey, (m) => nacl.sign.detached(m, k.secretKey))}`, "confirmed"));
+    return signedIn.get(id)!;
+  };
+  const done = new Set<string>(), end = Date.now() + opts.seconds * 1000;
+  const clock = async () => Number(new DataView(Uint8Array.from((await er.getAccountInfo(new PublicKey("SysvarC1ock11111111111111111111111111111111")))!.data).buffer).getBigInt64(32, true));
+  const watched = async () => {
+    if (opts.always) return true;
+    if (!opts.presenceUrl) return false;
+    try { const { ago } = await (await fetch(opts.presenceUrl)).json(); return ago !== null && ago < 150; } catch { return false; }
+  };
+
+  async function openCall(n: number, t: number) {
+    const who = callers[n % 3], [vbInfo, ...feeds] = await Promise.all([er.getAccountInfo(volbookPda()), ...COINS.map((c) => er.getAccountInfo(new PublicKey(c.feed)))]);
+    const vb = decodeVolbook(vbInfo!.data), move = feeds.map((f, i) => decodePrice(f!.data).price / (vb.lastPrice[i] / 1e8) - 1);
+    let coin = move.reduce((b, v, i) => (Math.abs(v) > Math.abs(move[b]) ? i : b), 0), side: number = move[coin] >= 0 ? LONG : SHORT;
+    if (who === kp.contrarian) side = side === LONG ? SHORT : LONG;
+    if (who === kp.coinflip) { coin = Math.floor(Math.random() * 3); side = Math.random() < 0.5 ? LONG : SHORT; }
+    const targetBps = Math.ceil(minTargetBps(vb, coin, HORIZON) * (1 + Math.random() * 0.25));
+    const fields = { coin, side, targetBps, salt: crypto.getRandomValues(new Uint8Array(32)) }, id = BigInt(Date.now()), call = callPda(who.publicKey, id), market = marketPda(call);
+    await send(base, [await ix.createCall(who.publicKey, { id, commitment: await commitmentOf(fields), bond: BigInt(BOND), bellSecs: BELL, horizonSecs: HORIZON, mode: 1 }), await ix.delegateCall(who.publicKey, id), await ix.delegateMarket(who.publicKey, id)], [who]);
+    for (let i = 0; i < 40 && !(await Promise.all([er.getAccountInfo(market), er.getAccountInfo(call)])).every((a) => a?.owner.equals(PROGRAM_ID)); i++) await sleep(400);
+    const c = await as(who);
+    await send(c, [await ix.seal(who.publicKey, id, fields)], [who]);
+    await send(c, [await ix.startCrank(who.publicKey, id, crypto.getRandomValues(new Uint8Array(32)))], [who]);
+    log("sealed", market.toBase58(), "t+", (await clock()) - t);
+  }
+
+  /** Followers join house calls, and other people's calls too, so nobody plays to an empty room. */
+  async function follow(m: MarketHead, t: number) {
+    const left = m.bellTs - t;
+    if (m.status !== 0 || !m.sealed || left < 4) return;
+    const full = decodeMarket(m.address, (await er.getAccountInfo(m.address))!.data);
+    const house = callers.some((c) => c.publicKey.equals(m.caller));
+    for (const [i, fan] of fans.entries()) {
+      if (full.positions.some((p) => p.owner.equals(fan.publicKey))) continue;
+      if (i === 1 && left > 40) continue; // the second fan waits to see which side is short
+      const tails = full.tailPool - full.bond, amount = BigInt((2 + Math.floor(Math.random() * 3)) * 0.01 * SOL);
+      let side = i === 0 ? (house && Math.random() < 0.5 ? TAIL : FADE) : full.fadePool <= tails ? FADE : TAIL;
+      if (!full.fadePool && i === 1) side = FADE;
+      if (side === TAIL && tails + amount > full.bond / 4n) side = FADE; // leave Tail room for people
+      await send(await as(fan), [await ix.back(fan.publicKey, m.address, side, amount)], [fan]);
+      log(i ? "fan B" : "fan A", side === TAIL ? "tails" : "fades", m.address.toBase58().slice(0, 6));
+    }
+  }
+
+  async function settle(m: MarketHead) {
+    const k = m.address.toBase58();
+    if (m.status !== 3 || done.has(k)) return;
+    const full = decodeMarket(m.address, (await er.getAccountInfo(m.address))!.data);
+    for (const w of all) if (full.positions.some((p) => p.owner.equals(w.publicKey) && !p.claimed)) await send(await as(w), [await ix.claim(w.publicKey, m.address)], [w]);
+    done.add(k);
+  }
+
+  /** Bonds are paid on Solana and winnings land on the rollup, so money has to come back round. */
+  async function recycle() {
+    for (const w of all) {
+      const isCaller = callers.includes(w), keep = (isCaller ? 0.02 : 0.6) * SOL, high = (isCaller ? 0.45 : 1.3) * SOL, v = vaultPda(w.publicKey);
+      const [onBase, onRollup] = await Promise.all([retry(() => base.getAccountInfo(v)), retry(() => er.getAccountInfo(v))]);
+      if (!onBase || onBase.owner.equals(PROGRAM_ID)) {
+        const put = [await ix.deposit(w.publicKey, BigInt(keep)), await ix.delegateVault(w.publicKey)];
+        await send(base, onBase ? [await ix.withdraw(w.publicKey), ...put] : put, [w]); log("vault back on the rollup", w.publicKey.toBase58().slice(0, 6));
+      } else if (onRollup?.owner.equals(PROGRAM_ID) && (onRollup.lamports > high || (!isCaller && onRollup.lamports < 0.1 * SOL))) {
+        await send(await as(w), [await ix.cashOut(w.publicKey)], [w]); log("cashing out", w.publicKey.toBase58().slice(0, 6), onRollup.lamports / SOL);
+      }
+    }
+    if (((await er.getAccountInfo(potPda()))?.lamports ?? 0) > 0.3 * SOL) await send(await as(fans[1]), [await ix.drawPot(fans[1].publicKey)], [fans[1]]);
+    const wallets = (await Promise.all(all.map(async (w) => ({ w, b: await retry(() => base.getBalance(w.publicKey)) })))).sort((a, b) => a.b - b.b);
+    const poorest = wallets[0], richest = wallets.at(-1)!;
+    if (poorest.b < 0.4 * SOL && richest.b > 1 * SOL) await send(base, [SystemProgram.transfer({ fromPubkey: richest.w.publicKey, toPubkey: poorest.w.publicKey, lamports: Math.floor((richest.b - poorest.b) / 2) })], [richest.w]);
+    else if (poorest.b < 0.4 * SOL) await base.requestAirdrop(poorest.w.publicKey, SOL).catch(() => {});
+  }
+
+  const guard = async (what: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { log(what, "failed:", String((e as Error).message).slice(0, 160)); } };
+  for (let pass = 0; Date.now() < end; pass++) {
+    const began = Date.now();
+    await guard("pass", async () => {
+      const [t, list, seen] = await Promise.all([clock(), listMarkets(er), watched()]);
+      const houseCalls = list.filter((m) => callers.some((c) => c.publicKey.equals(m.caller)));
+      const joinable = houseCalls.some((m) => m.status === 0 && m.bellTs - t > 12), newest = houseCalls[0]?.createdTs ?? 0;
+      const jobs: Promise<unknown>[] = [];
+      if (!joinable && t - newest > (seen ? 20 : IDLE_GAP) && end - Date.now() > 15_000) jobs.push(guard("open", () => openCall(houseCalls.length, t)));
+      for (const m of list.filter((x) => x.status === 0 && x.bellTs > t)) jobs.push(guard("follow", () => follow(m, t)));
+      for (const m of list.filter((x) => t - x.settledTs < 900)) jobs.push(guard("settle", () => settle(m)));
+      if (pass === 0 || pass % 8 === 0) jobs.push(guard("recycle", recycle));
+      await Promise.all(jobs);
+    });
+    await sleep(Math.max(0, Math.min(5000 - (Date.now() - began), end - Date.now())));
+  }
+}
