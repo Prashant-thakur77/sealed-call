@@ -29,7 +29,10 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
   };
 
   async function openCall(n: number, t: number) {
-    const who = callers[n % 3], [vbInfo, ...feeds] = await Promise.all([er.getAccountInfo(volbookPda()), ...COINS.map((c) => er.getAccountInfo(new PublicKey(c.feed)))]);
+    // Take turns, but pass over a caller who can't cover the bond, so one empty wallet never stops the table.
+    const funds = await Promise.all(callers.map((c) => retry(() => base.getBalance(c.publicKey)))), who = [0, 1, 2].map((i) => (n + i) % 3).filter((i) => funds[i] > BOND + 0.05 * SOL).map((i) => callers[i])[0];
+    if (!who) throw new Error("no caller can cover a bond");
+    const [vbInfo, ...feeds] = await Promise.all([er.getAccountInfo(volbookPda()), ...COINS.map((c) => er.getAccountInfo(new PublicKey(c.feed)))]);
     const vb = decodeVolbook(vbInfo!.data), move = feeds.map((f, i) => decodePrice(f!.data).price / (vb.lastPrice[i] / 1e8) - 1);
     // The coin is random and the side only leans with the bot's style, so public prices don't give a call away.
     const coin = Math.floor(Math.random() * 3), trend: number = move[coin] >= 0 ? LONG : SHORT, against = trend === LONG ? SHORT : LONG, r = Math.random();
@@ -79,21 +82,23 @@ export async function run(keys: HouseKeys, opts: { seconds: number; presenceUrl?
 
   /** Bonds are paid on Solana and winnings land on the rollup, so money has to come back round. */
   async function recycle() {
-    for (const w of all) {
-      const isCaller = callers.includes(w), keep = (isCaller ? 0.02 : 0.6) * SOL, high = (isCaller ? 0.45 : 1.3) * SOL, v = vaultPda(w.publicKey);
+    for (const w of all) await guard("vault", async () => {
+      const isCaller = callers.includes(w), most = (isCaller ? 0.02 : 0.6) * SOL, high = (isCaller ? 0.45 : 1.3) * SOL, v = vaultPda(w.publicKey);
       const [onBase, onRollup] = await Promise.all([retry(() => base.getAccountInfo(v)), retry(() => er.getAccountInfo(v))]);
       if (!onBase || onBase.owner.equals(PROGRAM_ID)) {
+        const keep = Math.floor(Math.min(most, (await retry(() => base.getBalance(w.publicKey))) + (onBase?.lamports ?? 0) - 0.05 * SOL));
+        if (keep < 0.02 * SOL) return;
         const put = [await ix.deposit(w.publicKey, BigInt(keep)), await ix.delegateVault(w.publicKey)];
         await send(base, onBase ? [await ix.withdraw(w.publicKey), ...put] : put, [w]); log("vault back on the rollup", w.publicKey.toBase58().slice(0, 6));
       } else if (onRollup?.owner.equals(PROGRAM_ID) && (onRollup.lamports > high || (!isCaller && onRollup.lamports < 0.25 * SOL))) {
         await send(await as(w), [await ix.cashOut(w.publicKey)], [w]); log("cashing out", w.publicKey.toBase58().slice(0, 6), onRollup.lamports / SOL);
       }
-    }
+    });
     if (((await er.getAccountInfo(potPda()))?.lamports ?? 0) > 0.3 * SOL) await send(await as(fans[1]), [await ix.drawPot(fans[1].publicKey)], [fans[1]]);
     const wallets = (await Promise.all(all.map(async (w) => ({ w, b: await retry(() => base.getBalance(w.publicKey)) })))).sort((a, b) => a.b - b.b);
     const poorest = wallets[0], richest = wallets.at(-1)!;
-    if (poorest.b < 0.4 * SOL && richest.b > 1 * SOL) await send(base, [SystemProgram.transfer({ fromPubkey: richest.w.publicKey, toPubkey: poorest.w.publicKey, lamports: Math.floor((richest.b - poorest.b) / 2) })], [richest.w]);
-    else if (poorest.b < 0.4 * SOL) await base.requestAirdrop(poorest.w.publicKey, SOL).catch(() => {});
+    if (poorest.b < 0.7 * SOL && richest.b > 1 * SOL) await send(base, [SystemProgram.transfer({ fromPubkey: richest.w.publicKey, toPubkey: poorest.w.publicKey, lamports: Math.floor((richest.b - poorest.b) / 2) })], [richest.w]);
+    else if (poorest.b < 0.7 * SOL) await base.requestAirdrop(poorest.w.publicKey, SOL).catch(() => {});
   }
 
   const guard = async (what: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { log(what, "failed:", String((e as Error).message).slice(0, 160)); } };
